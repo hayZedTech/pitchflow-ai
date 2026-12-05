@@ -265,7 +265,7 @@ STRICT RULES:
 2. NEVER use em-dashes (\u2014) or en-dashes (\u2013) anywhere. Use normal commas, parentheses, colons, or periods.
 3. Avoid robotic AI clichés such as "I am writing to express my keen interest", "esteemed organization", "delve", "tapestry", "synergy", "leverage", "thrilled to apply", or "I believe I would be a great asset".
 4. Sound genuinely human, grounded, confident, and respectful of the reader's time.
-5. Extract any email address mentioned in the target brief into recipient_email (if none exists, return null).
+5. Extract a recipient_email ONLY if a literal email address (with @) explicitly appears in the target brief. NEVER guess, infer, or invent an email address (such as careers@company.com or hr@company.com). If no literal email exists or the page says "[email protected]", you MUST return null for recipient_email.
 6. If uploaded documents exist, pick the single best matching Document ID for recommended_doc_id. Never invent an ID that is not listed.
 7. Include a clean sign-off with the sender's name (and portfolio/GitHub link if available in their profile).
 
@@ -297,6 +297,18 @@ Brief Text:
     if parsed.get("recommended_doc_id") not in valid_doc_ids:
         default_doc = next((d for d in documents if d.get("is_default")), documents[0] if documents else None)
         parsed["recommended_doc_id"] = default_doc["id"] if default_doc else None
+
+    # Deterministic anti-hallucination guard for recipient_email:
+    # Only allow an email that literally appears in the full brief_text.
+    literal_emails = re.findall(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", brief_text)
+    literal_lower = {e.lower(): e for e in literal_emails}
+    ai_email = (parsed.get("recipient_email") or "").strip()
+    if ai_email.lower() in literal_lower:
+        parsed["recipient_email"] = literal_lower[ai_email.lower()]
+    elif literal_emails:
+        parsed["recipient_email"] = literal_emails[-1]
+    else:
+        parsed["recipient_email"] = None
 
     return _sanitize_pitch_dict(parsed)
 

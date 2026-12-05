@@ -461,4 +461,44 @@ def test_demo_mode_sandbox_works_without_touching_owner_db_or_gmail(mock_gen_pit
     assert client.post("/api/v1/pitches/1/deliver", json={"action": "gmail_draft"}).status_code == 401
 
 
+@patch("pitch_engine._call_gemini_structured")
+def test_generate_pitch_blocks_hallucinated_recipient_email(mock_call):
+    from pitch_engine import generate_pitch
+
+    mock_call.return_value = {
+        "company_name": "CyberDome",
+        "opportunity_title": "Full Stack Engineer - AI Agents",
+        "recipient_email": "careers@cyberdome.com.ng",  # hallucinated!
+        "match_score": 88,
+        "matching_highlights": ["Built Python AI agents"],
+        "skill_gaps": [],
+        "recommended_doc_id": None,
+        "recommended_doc_reason": "",
+        "subject": "Full Stack Engineer - AI Agents",
+        "email_body": "Hi CyberDome team, please find my application attached.",
+        "portal_answers": [],
+    }
+
+    # Case 1: Brief only has [email protected] -> must return None, never the guessed email
+    out_protected = generate_pitch(
+        brief_text="Send application to [email protected] for CyberDome Nigeria Limited.",
+        pitch_type="job_application",
+        tone="natural_direct",
+        profile={"full_name": "Tester"},
+        documents=[],
+    )
+    assert out_protected["recipient_email"] is None
+
+    # Case 2: Brief literally contains hr@cyberdome.net -> must pick the real literal email
+    out_real = generate_pitch(
+        brief_text="Send application to hr@cyberdome.net for CyberDome Nigeria Limited.",
+        pitch_type="job_application",
+        tone="natural_direct",
+        profile={"full_name": "Tester"},
+        documents=[],
+    )
+    assert out_real["recipient_email"] == "hr@cyberdome.net"
+
+
+
 
