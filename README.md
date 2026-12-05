@@ -19,6 +19,9 @@ PitchFlow AI learns your real CVs, GitHub repositories, and portfolio website, s
   - **Portal Mode:** Generates copy-ready answers for non-email application forms (LinkedIn, Greenhouse, Lever, Ashby) and logs submissions cleanly.
 - **1-Click Follow-Up Drafter & Tracker:** Pipeline tracking (`Drafted`, `Gmail Draft`, `Sent`, `Replied`, `Won`, `Rejected`), KPI analytics, mobile cards + desktop table + pagination, CSV export, and Light/Dark mode.
 - **Resilient AI Failover:** Automatic retry and multi-model failover across Gemini Flash models during temporary `503` demand spikes.
+- **Dual Security Modes (`APP_MODE=demo` & `APP_MODE=private`):**
+  - `APP_MODE=private` + `OWNER_PASSCODE`: Full passcode lock screen on first visit; every API route requires an HMAC-SHA256 signed Owner Bearer token.
+  - `APP_MODE=demo` + `OWNER_PASSCODE`: Public visitors explore a safe **Demo Sandbox** (URL fetch + ephemeral AI pitch generation) with zero access to your Gmail, CVs, profile, or database, while you can unlock full Owner Mode anytime with your passcode and switch back to Demo in one click.
 
 ## Tech Stack
 

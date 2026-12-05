@@ -5,10 +5,10 @@ import ResponsiveMobileCard, { MobileCardBadge } from "./ResponsiveMobileCard";
 import Pagination from "./Pagination";
 import { ConfirmDialogOptions } from "./AlertSystem";
 import {
-  API_BASE,
   AnalyticsSummary,
   PitchRecord,
   PitchStatus,
+  apiFetch,
   formatDateTime,
   formatPitchStatus,
   formatPitchType,
@@ -92,7 +92,7 @@ export default function TrackerTab({
 
   async function handleStatusChange(pitchId: number, status: PitchStatus) {
     try {
-      const res = await fetch(`${API_BASE}/api/v1/pitches/${pitchId}`, {
+      const res = await apiFetch(`/api/v1/pitches/${pitchId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status }),
@@ -117,7 +117,7 @@ export default function TrackerTab({
       variant: "danger",
       onConfirm: async () => {
         try {
-          const res = await fetch(`${API_BASE}/api/v1/pitches/${pitchId}`, { method: "DELETE" });
+          const res = await apiFetch(`/api/v1/pitches/${pitchId}`, { method: "DELETE" });
           if (!res.ok) throw new Error("Failed to delete pitch");
           if (selectedPitch?.id === pitchId) setSelectedPitch(null);
           await onRefresh();
@@ -133,7 +133,7 @@ export default function TrackerTab({
     if (!selectedPitch) return;
     setSavingNotes(true);
     try {
-      const res = await fetch(`${API_BASE}/api/v1/pitches/${selectedPitch.id}`, {
+      const res = await apiFetch(`/api/v1/pitches/${selectedPitch.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ notes: notesDraft }),
@@ -161,7 +161,7 @@ export default function TrackerTab({
   async function runGenerateFollowUp(pitch: PitchRecord, note: string) {
     setGeneratingFollowUp(true);
     try {
-      const res = await fetch(`${API_BASE}/api/v1/pitches/${pitch.id}/follow-up/generate`, {
+      const res = await apiFetch(`/api/v1/pitches/${pitch.id}/follow-up/generate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ custom_note: note.trim() || null }),
@@ -181,7 +181,7 @@ export default function TrackerTab({
     if (!followUpTarget) return;
     setDeliveringFollowUp(action);
     try {
-      const res = await fetch(`${API_BASE}/api/v1/pitches/${followUpTarget.id}/follow-up/deliver`, {
+      const res = await apiFetch(`/api/v1/pitches/${followUpTarget.id}/follow-up/deliver`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

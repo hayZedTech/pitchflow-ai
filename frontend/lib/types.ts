@@ -1,5 +1,52 @@
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
+const OWNER_TOKEN_KEY = "pitchflow_owner_token";
+
+export function getOwnerToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.sessionStorage.getItem(OWNER_TOKEN_KEY);
+}
+
+export function setOwnerToken(token: string): void {
+  if (typeof window === "undefined") return;
+  window.sessionStorage.setItem(OWNER_TOKEN_KEY, token);
+}
+
+export function clearOwnerToken(): void {
+  if (typeof window === "undefined") return;
+  window.sessionStorage.removeItem(OWNER_TOKEN_KEY);
+}
+
+export function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const token = getOwnerToken();
+  const headers = new Headers(init.headers || {});
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  const url = path.startsWith("http") ? path : `${API_BASE}${path}`;
+  return fetch(url, { ...init, headers });
+}
+
+export async function openAuthenticatedDocument(docId: number): Promise<void> {
+  const res = await apiFetch(`/api/v1/documents/${docId}/download`);
+  if (!res.ok) {
+    throw new Error("Could not open PDF document.");
+  }
+  const blob = await res.blob();
+  const blobUrl = URL.createObjectURL(blob);
+  window.open(blobUrl, "_blank", "noopener,noreferrer");
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+}
+
+export type AppMode = "private" | "demo" | "open_local";
+
+export interface AuthStatus {
+  app_mode: AppMode;
+  auth_enabled: boolean;
+  authenticated: boolean;
+  demo_available: boolean;
+}
+
 export type TabId = "studio" | "tracker" | "profile" | "email";
 export type PitchType = "job_application" | "freelance_proposal" | "cold_outreach";
 export type PitchTone = "natural_direct" | "startup_casual" | "formal_corporate" | "short_punchy";
@@ -100,6 +147,7 @@ export interface AnalyticsSummary {
 export interface EmailProviderStatus {
   provider: string;
   configured: boolean;
+  locked?: boolean;
   email_address: string;
   masked_email: string;
   sender_name: string;

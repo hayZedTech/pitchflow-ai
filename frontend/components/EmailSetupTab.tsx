@@ -1,13 +1,13 @@
 "use client";
 
 import React, { useState } from "react";
-import { API_BASE, EmailProviderStatus } from "../lib/types";
+import { EmailProviderStatus, apiFetch } from "../lib/types";
 
 interface EmailSetupTabProps {
   emailStatus: EmailProviderStatus | null;
   onRefresh: () => Promise<void>;
-  notify: (msg: string) => void;
-  onError: (msg: string) => void;
+  notify: (msg: string, title?: string) => void;
+  onError: (msg: string, title?: string) => void;
 }
 
 export default function EmailSetupTab({
@@ -29,7 +29,7 @@ export default function EmailSetupTab({
     setTesting(true);
     setTestResult(null);
     try {
-      const res = await fetch(`${API_BASE}/api/v1/email/test`, { method: "POST" });
+      const res = await apiFetch("/api/v1/email/test", { method: "POST" });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Connection test failed");
       setTestResult(data);

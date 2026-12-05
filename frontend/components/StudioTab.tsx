@@ -2,7 +2,6 @@
 
 import React, { useEffect, useState } from "react";
 import {
-  API_BASE,
   DuplicateMatch,
   EmailProviderStatus,
   PitchRecord,
@@ -10,20 +9,24 @@ import {
   PitchType,
   Profile,
   VaultDocument,
+  apiFetch,
   formatDateTime,
   formatFileSize,
   formatPitchStatus,
   getMatchScoreColor,
+  openAuthenticatedDocument,
 } from "../lib/types";
 
 interface StudioTabProps {
   profile: Profile | null;
   documents: VaultDocument[];
   emailStatus: EmailProviderStatus | null;
+  isDemoSandbox?: boolean;
+  onRequestOwnerUnlock?: () => void;
   onPitchCreatedOrUpdated: () => Promise<void>;
   onNavigateTab: (tab: "profile" | "email" | "tracker") => void;
-  notify: (msg: string) => void;
-  onError: (msg: string) => void;
+  notify: (msg: string, title?: string) => void;
+  onError: (msg: string, title?: string) => void;
 }
 
 const MODE_OPTIONS: { id: PitchType; title: string; desc: string }[] = [
@@ -55,6 +58,8 @@ export default function StudioTab({
   profile,
   documents,
   emailStatus,
+  isDemoSandbox = false,
+  onRequestOwnerUnlock,
   onPitchCreatedOrUpdated,
   onNavigateTab,
   notify,
@@ -67,6 +72,11 @@ export default function StudioTab({
   const [customInstructions, setCustomInstructions] = useState("");
   const [fetchingUrl, setFetchingUrl] = useState(false);
   const [generating, setGenerating] = useState(false);
+
+  // Optional visitor persona inputs used ONLY in Public Demo Sandbox mode
+  const [demoName, setDemoName] = useState("");
+  const [demoHeadline, setDemoHeadline] = useState("");
+  const [demoSkills, setDemoSkills] = useState("");
 
   // Active generated draft state
   const [activePitch, setActivePitch] = useState<PitchRecord | null>(null);
@@ -104,7 +114,7 @@ export default function StudioTab({
     if (!sourceUrl.trim()) return;
     setFetchingUrl(true);
     try {
-      const res = await fetch(`${API_BASE}/api/v1/fetch-url`, {
+      const res = await apiFetch("/api/v1/fetch-url", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: sourceUrl.trim() }),
@@ -129,23 +139,41 @@ export default function StudioTab({
     }
     setGenerating(true);
     try {
-      const res = await fetch(`${API_BASE}/api/v1/pitches/generate`, {
+      const endpoint = isDemoSandbox ? "/api/v1/demo/generate" : "/api/v1/pitches/generate";
+      const payload = isDemoSandbox
+        ? {
+            pitch_type: pitchType,
+            tone,
+            brief_text: briefText.trim(),
+            source_url: sourceUrl.trim() || null,
+            custom_instructions: customInstructions.trim() || null,
+            demo_name: demoName.trim(),
+            demo_headline: demoHeadline.trim(),
+            demo_skills: demoSkills.trim(),
+          }
+        : {
+            pitch_type: pitchType,
+            tone,
+            brief_text: briefText.trim(),
+            source_url: sourceUrl.trim() || null,
+            custom_instructions: customInstructions.trim() || null,
+          };
+      const res = await apiFetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          pitch_type: pitchType,
-          tone,
-          brief_text: briefText.trim(),
-          source_url: sourceUrl.trim() || null,
-          custom_instructions: customInstructions.trim() || null,
-        }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Failed to generate pitch");
       hydrateEditor(data.pitch);
       setDuplicates(data.duplicates || []);
-      await onPitchCreatedOrUpdated();
-      notify(`Tailored pitch drafted for ${data.pitch.company_name} (${data.pitch.match_score}% match).`);
+      if (!isDemoSandbox) {
+        await onPitchCreatedOrUpdated();
+      }
+      notify(
+        `Tailored pitch drafted for ${data.pitch.company_name} (${data.pitch.match_score}% match).`,
+        isDemoSandbox ? "Demo Pitch Ready" : "Pitch Drafted"
+      );
     } catch (err) {
       onError(err instanceof Error ? err.message : "Pitch generation failed");
     } finally {
@@ -154,10 +182,10 @@ export default function StudioTab({
   }
 
   async function handleSaveInlineEdits() {
-    if (!activePitch) return;
+    if (!activePitch || isDemoSandbox) return;
     setSavingEdits(true);
     try {
-      const res = await fetch(`${API_BASE}/api/v1/pitches/${activePitch.id}`, {
+      const res = await apiFetch(`/api/v1/pitches/${activePitch.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -182,10 +210,10 @@ export default function StudioTab({
   }
 
   async function handleDeliver(action: "gmail_draft" | "send_now" | "portal_copy") {
-    if (!activePitch) return;
+    if (!activePitch || isDemoSandbox) return;
     setDeliveringAction(action);
     try {
-      const res = await fetch(`${API_BASE}/api/v1/pitches/${activePitch.id}/deliver`, {
+      const res = await apiFetch(`/api/v1/pitches/${activePitch.id}/deliver`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -218,10 +246,33 @@ export default function StudioTab({
 
   const wordCount = editBody.trim() ? editBody.trim().split(/\s+/).length : 0;
   const selectedDocObj = documents.find((d) => d.id === selectedDocId) || null;
-  const needsOnboarding = !profile?.full_name && documents.length === 0;
+  const needsOnboarding = !isDemoSandbox && !profile?.full_name && documents.length === 0;
 
   return (
     <div className="space-y-5">
+      {isDemoSandbox && (
+        <div className="bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-500/40 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-extrabold text-amber-950 dark:text-white">
+              You are exploring PitchFlow AI in Public Demo Sandbox Mode
+            </p>
+            <p className="text-xs text-amber-900 dark:text-amber-100 mt-0.5 leading-relaxed">
+              Test live URL scraping, Match Scoring, AI pitch drafting, and web portal answers freely. Owner Gmail,
+              private CVs, and tracker history are completely isolated and disabled here.
+            </p>
+          </div>
+          {onRequestOwnerUnlock && (
+            <button
+              type="button"
+              onClick={onRequestOwnerUnlock}
+              className="shrink-0 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold px-4 py-2 rounded-xl transition cursor-pointer"
+            >
+              Owner Login
+            </button>
+          )}
+        </div>
+      )}
+
       {needsOnboarding && (
         <div className="bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-500/40 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -328,6 +379,35 @@ export default function StudioTab({
               })}
             </div>
           </div>
+
+          {/* Optional Visitor Background (Demo Sandbox Only) */}
+          {isDemoSandbox && (
+            <div className="rounded-xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-500/35 p-3.5 space-y-2.5">
+              <div className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-800 dark:text-indigo-200">
+                Your Demo Background (Optional, Never Saved)
+              </div>
+              <div className="grid sm:grid-cols-2 gap-2">
+                <input
+                  value={demoName}
+                  onChange={(e) => setDemoName(e.target.value)}
+                  placeholder="Your Name (e.g. Jordan Taylor)"
+                  className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                />
+                <input
+                  value={demoHeadline}
+                  onChange={(e) => setDemoHeadline(e.target.value)}
+                  placeholder="Your Role (e.g. Product Designer)"
+                  className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <input
+                value={demoSkills}
+                onChange={(e) => setDemoSkills(e.target.value)}
+                placeholder="Your key skills (e.g. Python, FastAPI, Next.js, Figma, Project Management)"
+                className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+              />
+            </div>
+          )}
 
           {/* URL Auto-Fetch Bar */}
           <div>
@@ -588,14 +668,16 @@ export default function StudioTab({
                     >
                       {copiedKey === "email_body" ? "Copied!" : "Copy Body"}
                     </button>
-                    <button
-                      type="button"
-                      onClick={handleSaveInlineEdits}
-                      disabled={savingEdits}
-                      className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-white hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
-                    >
-                      {savingEdits ? "Saving..." : "Save Edits"}
-                    </button>
+                    {!isDemoSandbox && (
+                      <button
+                        type="button"
+                        onClick={handleSaveInlineEdits}
+                        disabled={savingEdits}
+                        className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-white hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+                      >
+                        {savingEdits ? "Saving..." : "Save Edits"}
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -658,108 +740,147 @@ export default function StudioTab({
                   />
                 </div>
 
-                {/* PDF ATTACHMENT SELECTOR */}
-                <div className="rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 p-3.5 space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-white cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={attachDoc}
-                        onChange={(e) => setAttachDoc(e.target.checked)}
-                        className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                      />
-                      Attach PDF from Document Vault
-                    </label>
-                    {selectedDocObj && attachDoc && (
-                      <a
-                        href={`${API_BASE}/api/v1/documents/${selectedDocObj.id}/download`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-xs font-semibold text-indigo-600 dark:text-indigo-300 hover:underline"
-                      >
-                        Preview PDF ({formatFileSize(selectedDocObj.file_size)})
-                      </a>
-                    )}
-                  </div>
-
-                  {documents.length === 0 ? (
-                    <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-200">
-                      <span>No PDFs in your Document Vault yet.</span>
+                {/* PDF ATTACHMENT SELECTOR & DELIVERY ACTION BAR */}
+                {isDemoSandbox ? (
+                  <div className="rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-bold text-slate-800 dark:text-white">
+                        Gmail Drafts, Direct SMTP Send &amp; Private CV Attachments are disabled in Public Demo Mode.
+                      </div>
+                      {onRequestOwnerUnlock && (
+                        <button
+                          type="button"
+                          onClick={onRequestOwnerUnlock}
+                          className="px-3 py-1.5 rounded-lg text-xs font-extrabold bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer"
+                        >
+                          Unlock Owner Mode
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-2 opacity-60">
                       <button
                         type="button"
-                        onClick={() => onNavigateTab("profile")}
-                        className="text-indigo-600 dark:text-indigo-300 font-bold hover:underline cursor-pointer"
+                        disabled
+                        className="flex-1 min-w-[160px] py-2.5 px-4 rounded-xl text-xs font-bold bg-slate-300 dark:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-not-allowed"
                       >
-                        Upload CV
+                        Save to Gmail Drafts (Owner Only)
+                      </button>
+                      <button
+                        type="button"
+                        disabled
+                        className="flex-1 min-w-[160px] py-2.5 px-4 rounded-xl text-xs font-bold bg-slate-300 dark:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-not-allowed"
+                      >
+                        Approve &amp; Send Now (Owner Only)
                       </button>
                     </div>
-                  ) : (
-                    <>
-                      <select
-                        disabled={!attachDoc}
-                        value={selectedDocId ?? ""}
-                        onChange={(e) => setSelectedDocId(e.target.value ? Number(e.target.value) : null)}
-                        className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-white rounded-xl px-3 py-2 text-xs sm:text-sm disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                      >
-                        <option value="">No attachment selected</option>
-                        {documents.map((doc) => (
-                          <option key={doc.id} value={doc.id}>
-                            {doc.label} ({doc.filename})
-                            {doc.id === activePitch.recommended_doc_id ? " [AI Recommended]" : ""}
-                          </option>
-                        ))}
-                      </select>
-                      {activePitch.recommended_doc_reason && (
-                        <p className="text-[11px] text-indigo-700 dark:text-indigo-200">
-                          <strong>AI Pick:</strong> {activePitch.recommended_doc_reason}
-                        </p>
-                      )}
-                    </>
-                  )}
-                </div>
-
-                {/* DELIVERY ACTION BAR */}
-                {!emailStatus?.configured && (
-                  <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-500/40 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="text-amber-900 dark:text-amber-200 font-medium">
-                      Connect your Gmail App Password to save real Gmail Drafts or send directly with PDF attached.
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onNavigateTab("email")}
-                      className="font-bold text-amber-800 dark:text-amber-200 underline cursor-pointer"
-                    >
-                      Setup Email
-                    </button>
                   </div>
-                )}
+                ) : (
+                  <>
+                    <div className="rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-white cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={attachDoc}
+                            onChange={(e) => setAttachDoc(e.target.checked)}
+                            className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                          />
+                          Attach PDF from Document Vault
+                        </label>
+                        {selectedDocObj && attachDoc && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openAuthenticatedDocument(selectedDocObj.id).catch((err) =>
+                                onError(err instanceof Error ? err.message : "Could not open PDF")
+                              )
+                            }
+                            className="text-xs font-semibold text-indigo-600 dark:text-indigo-300 hover:underline cursor-pointer"
+                          >
+                            Preview PDF ({formatFileSize(selectedDocObj.file_size)})
+                          </button>
+                        )}
+                      </div>
 
-                <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                  <button
-                    type="button"
-                    disabled={deliveringAction !== null || !editRecipient.trim()}
-                    onClick={() => handleDeliver("gmail_draft")}
-                    className="flex-1 min-w-[180px] py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 transition cursor-pointer"
-                  >
-                    {deliveringAction === "gmail_draft" ? "Saving to Gmail..." : "Save to Gmail Drafts (Safest)"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={deliveringAction !== null || !editRecipient.trim()}
-                    onClick={() => setConfirmSendOpen(true)}
-                    className="flex-1 min-w-[160px] py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 transition cursor-pointer"
-                  >
-                    Approve &amp; Send Now
-                  </button>
-                  <button
-                    type="button"
-                    disabled={deliveringAction !== null}
-                    onClick={() => handleDeliver("portal_copy")}
-                    className="py-2.5 px-3.5 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-white hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition cursor-pointer"
-                  >
-                    {deliveringAction === "portal_copy" ? "Logging..." : "Log Portal Apply"}
-                  </button>
-                </div>
+                      {documents.length === 0 ? (
+                        <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-200">
+                          <span>No PDFs in your Document Vault yet.</span>
+                          <button
+                            type="button"
+                            onClick={() => onNavigateTab("profile")}
+                            className="text-indigo-600 dark:text-indigo-300 font-bold hover:underline cursor-pointer"
+                          >
+                            Upload CV
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <select
+                            disabled={!attachDoc}
+                            value={selectedDocId ?? ""}
+                            onChange={(e) => setSelectedDocId(e.target.value ? Number(e.target.value) : null)}
+                            className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-white rounded-xl px-3 py-2 text-xs sm:text-sm disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                          >
+                            <option value="">No attachment selected</option>
+                            {documents.map((doc) => (
+                              <option key={doc.id} value={doc.id}>
+                                {doc.label} ({doc.filename})
+                                {doc.id === activePitch.recommended_doc_id ? " [AI Recommended]" : ""}
+                              </option>
+                            ))}
+                          </select>
+                          {activePitch.recommended_doc_reason && (
+                            <p className="text-[11px] text-indigo-700 dark:text-indigo-200">
+                              <strong>AI Pick:</strong> {activePitch.recommended_doc_reason}
+                            </p>
+                          )}
+                        </>
+                      )}
+                    </div>
+
+                    {!emailStatus?.configured && (
+                      <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-500/40 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="text-amber-900 dark:text-amber-200 font-medium">
+                          Connect your Gmail App Password to save real Gmail Drafts or send directly with PDF attached.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onNavigateTab("email")}
+                          className="font-bold text-amber-800 dark:text-amber-200 underline cursor-pointer"
+                        >
+                          Setup Email
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                      <button
+                        type="button"
+                        disabled={deliveringAction !== null || !editRecipient.trim()}
+                        onClick={() => handleDeliver("gmail_draft")}
+                        className="flex-1 min-w-[180px] py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 transition cursor-pointer"
+                      >
+                        {deliveringAction === "gmail_draft" ? "Saving to Gmail..." : "Save to Gmail Drafts (Safest)"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deliveringAction !== null || !editRecipient.trim()}
+                        onClick={() => setConfirmSendOpen(true)}
+                        className="flex-1 min-w-[160px] py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 transition cursor-pointer"
+                      >
+                        Approve &amp; Send Now
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deliveringAction !== null}
+                        onClick={() => handleDeliver("portal_copy")}
+                        className="py-2.5 px-3.5 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-white hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition cursor-pointer"
+                      >
+                        {deliveringAction === "portal_copy" ? "Logging..." : "Log Portal Apply"}
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
 
               {/* PORTAL MODE ANSWERS (FOR LINKEDIN / GREENHOUSE / LEVER FORMS) */}

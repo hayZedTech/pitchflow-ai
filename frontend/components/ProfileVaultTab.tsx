@@ -3,14 +3,15 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { ConfirmDialogOptions } from "./AlertSystem";
 import {
-  API_BASE,
   DocCategory,
   PitchTone,
   Profile,
   VaultDocument,
+  apiFetch,
   formatDateTime,
   formatDocCategory,
   formatFileSize,
+  openAuthenticatedDocument,
 } from "../lib/types";
 
 interface ProfileVaultTabProps {
@@ -261,7 +262,7 @@ export default function ProfileVaultTab({
   async function handleAiAutoFill(scope: "all" | "skills" | "bio") {
     setAutoFillingScope(scope);
     try {
-      const res = await fetch(`${API_BASE}/api/v1/profile/auto-fill`, {
+      const res = await apiFetch("/api/v1/profile/auto-fill", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ source: aiSource }),
@@ -308,7 +309,7 @@ export default function ProfileVaultTab({
     e.preventDefault();
     setSavingProfile(true);
     try {
-      const res = await fetch(`${API_BASE}/api/v1/profile`, {
+      const res = await apiFetch("/api/v1/profile", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -343,7 +344,7 @@ export default function ProfileVaultTab({
     }
     setSyncingGithub(true);
     try {
-      const res = await fetch(`${API_BASE}/api/v1/profile/sync-github`, {
+      const res = await apiFetch("/api/v1/profile/sync-github", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ github_username: githubUsername.trim() }),
@@ -366,7 +367,7 @@ export default function ProfileVaultTab({
     }
     setSyncingPortfolio(true);
     try {
-      const res = await fetch(`${API_BASE}/api/v1/profile/sync-portfolio`, {
+      const res = await apiFetch("/api/v1/profile/sync-portfolio", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ portfolio_url: portfolioUrl.trim() }),
@@ -396,7 +397,7 @@ export default function ProfileVaultTab({
       formData.append("category", docCategory);
       formData.append("is_default", String(docIsDefault));
 
-      const res = await fetch(`${API_BASE}/api/v1/documents`, {
+      const res = await apiFetch("/api/v1/documents", {
         method: "POST",
         body: formData,
       });
@@ -416,7 +417,7 @@ export default function ProfileVaultTab({
 
   async function handleSetDefault(docId: number) {
     try {
-      const res = await fetch(`${API_BASE}/api/v1/documents/${docId}/default`, { method: "PATCH" });
+      const res = await apiFetch(`/api/v1/documents/${docId}/default`, { method: "PATCH" });
       if (!res.ok) throw new Error("Failed to set default document");
       await onRefresh();
       notify("Default PDF attachment updated.", "Default Updated");
@@ -434,7 +435,7 @@ export default function ProfileVaultTab({
       variant: "danger",
       onConfirm: async () => {
         try {
-          const res = await fetch(`${API_BASE}/api/v1/documents/${doc.id}`, { method: "DELETE" });
+          const res = await apiFetch(`/api/v1/documents/${doc.id}`, { method: "DELETE" });
           if (!res.ok) throw new Error("Failed to delete document");
           await onRefresh();
           notify(`Removed "${doc.label}" from your Document Vault.`, "Document Removed");
@@ -1149,14 +1150,17 @@ export default function ProfileVaultTab({
                             Make Default
                           </button>
                         )}
-                        <a
-                          href={`${API_BASE}/api/v1/documents/${doc.id}/download`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="font-semibold text-sky-600 dark:text-sky-300 hover:underline"
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openAuthenticatedDocument(doc.id).catch((err) =>
+                              onError(err instanceof Error ? err.message : "Could not open PDF")
+                            )
+                          }
+                          className="font-semibold text-sky-600 dark:text-sky-300 hover:underline cursor-pointer"
                         >
                           Preview
-                        </a>
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleDeleteDoc(doc)}

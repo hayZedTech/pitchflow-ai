@@ -5,6 +5,7 @@ import StudioTab from "../components/StudioTab";
 import TrackerTab from "../components/TrackerTab";
 import ProfileVaultTab from "../components/ProfileVaultTab";
 import EmailSetupTab from "../components/EmailSetupTab";
+import LockScreen from "../components/LockScreen";
 import {
   AlertVariant,
   ConfirmAlertModal,
@@ -15,16 +16,23 @@ import {
 import {
   API_BASE,
   AnalyticsSummary,
+  AuthStatus,
   EmailProviderStatus,
   PitchRecord,
   Profile,
   TabId,
   VaultDocument,
+  apiFetch,
+  clearOwnerToken,
 } from "../lib/types";
 
 export default function PitchFlowDashboard() {
   const [activeTab, setActiveTab] = useState<TabId>("studio");
   const [darkMode, setDarkMode] = useState(false);
+
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [showUnlockModal, setShowUnlockModal] = useState(false);
 
   const [profile, setProfile] = useState<Profile | null>(null);
   const [documents, setDocuments] = useState<VaultDocument[]>([]);
@@ -87,13 +95,35 @@ export default function PitchFlowDashboard() {
 
   const refreshAll = useCallback(async () => {
     try {
+      const authRes = await apiFetch("/api/v1/auth/status");
+      if (!authRes.ok) throw new Error(`Backend HTTP ${authRes.status}`);
+      const statusData: AuthStatus = await authRes.json();
+      setAuthStatus(statusData);
+      setAuthChecked(true);
+
+      // If not authenticated (either Private Lock or Public Demo Sandbox), NEVER call private owner endpoints
+      if (!statusData.authenticated) {
+        setProfile(null);
+        setDocuments([]);
+        setPitches([]);
+        setAnalytics(null);
+        setEmailStatus(null);
+        setLoading(false);
+        return;
+      }
+
       const [profRes, docsRes, pitchesRes, analyticsRes, emailRes] = await Promise.all([
-        fetch(`${API_BASE}/api/v1/profile`),
-        fetch(`${API_BASE}/api/v1/documents`),
-        fetch(`${API_BASE}/api/v1/pitches`),
-        fetch(`${API_BASE}/api/v1/analytics`),
-        fetch(`${API_BASE}/api/v1/email/status`),
+        apiFetch("/api/v1/profile"),
+        apiFetch("/api/v1/documents"),
+        apiFetch("/api/v1/pitches"),
+        apiFetch("/api/v1/analytics"),
+        apiFetch("/api/v1/email/status"),
       ]);
+      if (profRes.status === 401) {
+        clearOwnerToken();
+        setAuthStatus({ ...statusData, authenticated: false });
+        return;
+      }
       if (!profRes.ok) throw new Error(`Backend HTTP ${profRes.status}`);
       setProfile(await profRes.json());
       if (docsRes.ok) setDocuments(await docsRes.json());
@@ -101,10 +131,11 @@ export default function PitchFlowDashboard() {
       if (analyticsRes.ok) setAnalytics(await analyticsRes.json());
       if (emailRes.ok) setEmailStatus(await emailRes.json());
     } catch {
+      setAuthChecked(true);
       pushToast(
         "error",
         "Backend Offline",
-        `Could not connect to PitchFlow API at ${API_BASE}. Make sure FastAPI (uvicorn api:app --reload) is running.`
+        `Could not connect to PitchFlow API at ${API_BASE}. Make sure the FastAPI server is running.`
       );
     } finally {
       setLoading(false);
@@ -132,12 +163,104 @@ export default function PitchFlowDashboard() {
     });
   }
 
-  const tabs: { id: TabId; label: string; count?: number }[] = [
-    { id: "studio", label: "New Pitch Studio" },
-    { id: "tracker", label: "Tracker & Follow-Ups", count: pitches.length },
-    { id: "profile", label: "Profile & Vault", count: documents.length },
-    { id: "email", label: "Email Setup" },
+  async function handleLockWorkspace() {
+    clearOwnerToken();
+    setProfile(null);
+    setDocuments([]);
+    setPitches([]);
+    setAnalytics(null);
+    setEmailStatus(null);
+    setActiveTab("studio");
+    await refreshAll();
+    notifyInfo(
+      authStatus?.demo_available
+        ? "Switched back to Public Demo Sandbox. Private CVs & Gmail are locked."
+        : "Private workspace locked.",
+      "Workspace Locked"
+    );
+  }
+
+  // Initial loading state before auth check completes
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-200 text-sm font-semibold">
+        Connecting to PitchFlow AI...
+      </div>
+    );
+  }
+
+  // FULL PRIVATE LOCK MODE: Origin app locks everything behind Owner Passcode
+  if (authStatus && authStatus.app_mode === "private" && !authStatus.authenticated) {
+    return (
+      <>
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
+        <LockScreen
+          fullScreen
+          onUnlocked={async () => {
+            await refreshAll();
+            notify("Private workspace unlocked.", "Welcome Back");
+          }}
+        />
+      </>
+    );
+  }
+
+  const isDemoSandbox = Boolean(authStatus && authStatus.app_mode === "demo" && !authStatus.authenticated);
+  const isOwnerAuthenticatedWithLock = Boolean(authStatus && authStatus.auth_enabled && authStatus.authenticated);
+
+  const tabs: { id: TabId; label: string; count?: number; locked?: boolean }[] = [
+    { id: "studio", label: isDemoSandbox ? "Pitch Studio (Demo)" : "New Pitch Studio" },
+    {
+      id: "tracker",
+      label: "Tracker & Follow-Ups",
+      count: isDemoSandbox ? undefined : pitches.length,
+      locked: isDemoSandbox,
+    },
+    {
+      id: "profile",
+      label: "Profile & Vault",
+      count: isDemoSandbox ? undefined : documents.length,
+      locked: isDemoSandbox,
+    },
+    { id: "email", label: "Email Setup", locked: isDemoSandbox },
   ];
+
+  const LockedOwnerPanel = ({ title, description }: { title: string; description: string }) => (
+    <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700/80 shadow-xs p-8 sm:p-12 text-center max-w-xl mx-auto space-y-4">
+      <div className="w-14 h-14 mx-auto rounded-2xl bg-indigo-50 dark:bg-indigo-500/20 border border-indigo-200 dark:border-indigo-500/40 flex items-center justify-center text-indigo-600 dark:text-indigo-300">
+        <svg className="w-7 h-7" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+          <path
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z"
+          />
+        </svg>
+      </div>
+      <div className="space-y-1.5">
+        <span className="inline-block text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-500/40">
+          Owner Only &middot; Protected in Public Demo
+        </span>
+        <h2 className="text-lg font-black text-slate-900 dark:text-white">{title}</h2>
+        <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-200 leading-relaxed">{description}</p>
+      </div>
+      <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+        <button
+          type="button"
+          onClick={() => setActiveTab("studio")}
+          className="px-4 py-2.5 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-white cursor-pointer"
+        >
+          Back to Demo Studio
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowUnlockModal(true)}
+          className="px-4 py-2.5 rounded-xl text-xs font-extrabold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs cursor-pointer"
+        >
+          Unlock Owner Mode
+        </button>
+      </div>
+    </div>
+  );
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white transition-colors">
@@ -149,6 +272,17 @@ export default function PitchFlowDashboard() {
         onClose={() => setConfirmDialog(null)}
         onConfirm={executeConfirm}
       />
+      {showUnlockModal && (
+        <LockScreen
+          fullScreen={false}
+          onCancel={() => setShowUnlockModal(false)}
+          onUnlocked={async () => {
+            setShowUnlockModal(false);
+            await refreshAll();
+            notify("Switched to Owner Mode. Full Vault, Tracker, and Gmail delivery unlocked.", "Owner Mode Active");
+          }}
+        />
+      )}
 
       {/* STICKY GLASS HEADER */}
       <header className="sticky top-0 z-30 bg-white/85 dark:bg-slate-900/85 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800">
@@ -165,16 +299,24 @@ export default function PitchFlowDashboard() {
               </svg>
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-base sm:text-lg font-black tracking-tight text-slate-900 dark:text-white leading-none">
                   PitchFlow AI
                 </h1>
-                <span className="hidden sm:inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-500/40">
-                  Jobs &middot; Freelance &middot; Outreach
-                </span>
+                {isDemoSandbox ? (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-500/40">
+                    Public Demo Sandbox
+                  </span>
+                ) : (
+                  <span className="hidden sm:inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-500/40">
+                    Jobs &middot; Freelance &middot; Outreach
+                  </span>
+                )}
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-200 mt-0.5">
-                {profile?.full_name
+                {isDemoSandbox
+                  ? "Safe public sandbox (Gmail & private CVs disabled)"
+                  : profile?.full_name
                   ? `Workspace for ${profile.full_name}`
                   : "AI Application, Proposal & Outreach Studio"}
               </p>
@@ -183,22 +325,52 @@ export default function PitchFlowDashboard() {
 
           {/* Right Controls */}
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setActiveTab("email")}
-              className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
-                emailStatus?.configured
-                  ? "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-200 border-emerald-200 dark:border-emerald-500/40"
-                  : "bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-500/40"
-              }`}
-            >
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  emailStatus?.configured ? "bg-emerald-500" : "bg-amber-500"
-                }`}
-              />
-              {emailStatus?.configured ? emailStatus.masked_email : "Connect Gmail"}
-            </button>
+            {isDemoSandbox ? (
+              <button
+                type="button"
+                onClick={() => setShowUnlockModal(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition cursor-pointer"
+              >
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2.2} viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z"
+                  />
+                </svg>
+                Owner Login
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("email")}
+                  className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                    emailStatus?.configured
+                      ? "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-200 border-emerald-200 dark:border-emerald-500/40"
+                      : "bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-500/40"
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      emailStatus?.configured ? "bg-emerald-500" : "bg-amber-500"
+                    }`}
+                  />
+                  {emailStatus?.configured ? emailStatus.masked_email : "Connect Gmail"}
+                </button>
+
+                {isOwnerAuthenticatedWithLock && (
+                  <button
+                    type="button"
+                    onClick={handleLockWorkspace}
+                    title="Lock workspace and return to safe mode"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 text-rose-700 dark:text-rose-200 border border-rose-200 dark:border-rose-500/40 transition cursor-pointer"
+                  >
+                    {authStatus?.demo_available ? "Switch to Demo" : "Lock"}
+                  </button>
+                )}
+              </>
+            )}
 
             <button
               type="button"
@@ -250,6 +422,15 @@ export default function PitchFlowDashboard() {
                   }`}
                 >
                   <span>{tab.label}</span>
+                  {tab.locked && (
+                    <svg className="w-3.5 h-3.5 opacity-75" fill="none" stroke="currentColor" strokeWidth={2.2} viewBox="0 0 24 24">
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z"
+                      />
+                    </svg>
+                  )}
                   {typeof tab.count === "number" && (
                     <span
                       className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-full ${
@@ -275,6 +456,8 @@ export default function PitchFlowDashboard() {
             profile={profile}
             documents={documents}
             emailStatus={emailStatus}
+            isDemoSandbox={isDemoSandbox}
+            onRequestOwnerUnlock={() => setShowUnlockModal(true)}
             onPitchCreatedOrUpdated={refreshAll}
             onNavigateTab={(t) => setActiveTab(t)}
             notify={notify}
@@ -282,38 +465,56 @@ export default function PitchFlowDashboard() {
           />
         )}
 
-        {activeTab === "tracker" && (
-          <TrackerTab
-            pitches={pitches}
-            analytics={analytics}
-            loading={loading}
-            onRefresh={refreshAll}
-            notify={notify}
-            onError={handleError}
-            confirmAction={confirmAction}
-          />
-        )}
+        {activeTab === "tracker" &&
+          (isDemoSandbox ? (
+            <LockedOwnerPanel
+              title="Outreach Tracker & Follow-Ups"
+              description="Your personal application history, company notes, and 1-click follow-up automation are strictly private and protected by server-side authentication."
+            />
+          ) : (
+            <TrackerTab
+              pitches={pitches}
+              analytics={analytics}
+              loading={loading}
+              onRefresh={refreshAll}
+              notify={notify}
+              onError={handleError}
+              confirmAction={confirmAction}
+            />
+          ))}
 
-        {activeTab === "profile" && (
-          <ProfileVaultTab
-            profile={profile}
-            documents={documents}
-            onRefresh={refreshAll}
-            notify={notify}
-            notifyInfo={notifyInfo}
-            onError={handleError}
-            confirmAction={confirmAction}
-          />
-        )}
+        {activeTab === "profile" &&
+          (isDemoSandbox ? (
+            <LockedOwnerPanel
+              title="Private Profile & PDF Document Vault"
+              description="Personal CVs, pitch decks, contact info, and GitHub/Portfolio sync settings are hidden in Public Demo Sandbox mode."
+            />
+          ) : (
+            <ProfileVaultTab
+              profile={profile}
+              documents={documents}
+              onRefresh={refreshAll}
+              notify={notify}
+              notifyInfo={notifyInfo}
+              onError={handleError}
+              confirmAction={confirmAction}
+            />
+          ))}
 
-        {activeTab === "email" && (
-          <EmailSetupTab
-            emailStatus={emailStatus}
-            onRefresh={refreshAll}
-            notify={notify}
-            onError={handleError}
-          />
-        )}
+        {activeTab === "email" &&
+          (isDemoSandbox ? (
+            <LockedOwnerPanel
+              title="Gmail SMTP & IMAP Credentials"
+              description="Email account details, SMTP sending, and IMAP draft saving are completely disabled and hidden from public visitors at the API level."
+            />
+          ) : (
+            <EmailSetupTab
+              emailStatus={emailStatus}
+              onRefresh={refreshAll}
+              notify={notify}
+              onError={handleError}
+            />
+          ))}
       </main>
     </div>
   );

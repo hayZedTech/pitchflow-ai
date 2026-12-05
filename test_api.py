@@ -357,3 +357,108 @@ def test_gemini_503_automatically_falls_back_to_next_model(mock_get_client, _moc
     assert fake_client.models.generate_content.call_count == 3
 
 
+def test_private_mode_blocks_all_private_endpoints_and_hides_email(monkeypatch):
+    monkeypatch.setenv("OWNER_PASSCODE", "4829")
+    monkeypatch.setenv("APP_MODE", "private")
+
+    # Auth status reflects locked private mode
+    st = client.get("/api/v1/auth/status")
+    assert st.status_code == 200
+    assert st.json()["app_mode"] == "private"
+    assert st.json()["authenticated"] is False
+
+    # Private endpoints strictly return 401
+    for method, path in [
+        ("get", "/api/v1/profile"),
+        ("get", "/api/v1/documents"),
+        ("get", "/api/v1/pitches"),
+        ("get", "/api/v1/analytics"),
+        ("post", "/api/v1/email/test"),
+        ("post", "/api/v1/pitches/1/deliver"),
+    ]:
+        resp = client.post(path, json={"action": "send_now"}) if method == "post" else client.get(path)
+        assert resp.status_code == 401, f"Expected 401 on {method} {path}, got {resp.status_code}"
+
+    # Email status NEVER leaks owner email when unauthenticated
+    es = client.get("/api/v1/email/status")
+    assert es.status_code == 200
+    assert es.json()["locked"] is True
+    assert es.json()["email_address"] == ""
+    assert es.json()["masked_email"] == ""
+
+    # Demo endpoint is forbidden in private mode
+    demo_res = client.post(
+        "/api/v1/demo/generate",
+        json={"pitch_type": "job_application", "tone": "natural_direct", "brief_text": "We are hiring a senior developer for our product team."},
+    )
+    assert demo_res.status_code == 403
+
+
+def test_owner_passcode_login_and_unlock(monkeypatch):
+    import auth
+
+    auth._login_attempts.clear()
+    monkeypatch.setenv("OWNER_PASSCODE", "9042")
+    monkeypatch.setenv("APP_MODE", "private")
+
+    bad = client.post("/api/v1/auth/login", json={"passcode": "0000"})
+    assert bad.status_code == 401
+
+    ok = client.post("/api/v1/auth/login", json={"passcode": "9042"})
+    assert ok.status_code == 200
+    token = ok.json()["token"]
+    assert token
+
+    st = client.get("/api/v1/auth/status", headers={"Authorization": f"Bearer {token}"})
+    assert st.status_code == 200
+    assert st.json()["authenticated"] is True
+
+
+@patch("api.generate_pitch")
+def test_demo_mode_sandbox_works_without_touching_owner_db_or_gmail(mock_gen_pitch, monkeypatch):
+    import auth
+
+    auth._demo_requests.clear()
+    monkeypatch.setenv("OWNER_PASSCODE", "9042")
+    monkeypatch.setenv("APP_MODE", "demo")
+
+    mock_gen_pitch.return_value = {
+        "company_name": "Acme Labs",
+        "opportunity_title": "Product Designer",
+        "recipient_email": "design@acme.io",
+        "match_score": 87,
+        "matching_highlights": ["Strong UI/UX portfolio"],
+        "skill_gaps": [],
+        "recommended_doc_id": None,
+        "recommended_doc_reason": "",
+        "subject": "Product Designer Application",
+        "email_body": "Hi Acme team, I would love to collaborate on your design systems.",
+        "portal_answers": [],
+    }
+
+    # Public visitor can generate in demo sandbox
+    res = client.post(
+        "/api/v1/demo/generate",
+        json={
+            "pitch_type": "job_application",
+            "tone": "natural_direct",
+            "brief_text": "Acme Labs is hiring a Product Designer to lead our mobile and web experience. Email design@acme.io.",
+            "demo_name": "Sam Visitor",
+            "demo_skills": "Figma, UI/UX, Design Systems",
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["sandbox"] is True
+    assert body["pitch"]["id"] == 0
+    assert body["pitch"]["company_name"] == "Acme Labs"
+    # Verify ZERO owner documents were passed into Gemini
+    assert mock_gen_pitch.call_args.kwargs["documents"] == []
+
+    # Public visitor STILL cannot touch owner documents, profile, or Gmail delivery
+    assert client.get("/api/v1/documents").status_code == 401
+    assert client.get("/api/v1/profile").status_code == 401
+    assert client.post("/api/v1/pitches/1/deliver", json={"action": "gmail_draft"}).status_code == 401
+
+
+
