@@ -225,39 +225,80 @@ export default function PitchFlowDashboard() {
     { id: "email", label: "Email Setup", locked: isDemoSandbox },
   ];
 
-  const LockedOwnerPanel = ({ title, description }: { title: string; description: string }) => (
-    <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700/80 shadow-xs p-8 sm:p-12 text-center max-w-xl mx-auto space-y-4">
-      <div className="w-14 h-14 mx-auto rounded-2xl bg-indigo-50 dark:bg-indigo-500/20 border border-indigo-200 dark:border-indigo-500/40 flex items-center justify-center text-indigo-600 dark:text-indigo-300">
-        <svg className="w-7 h-7" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z"
-          />
-        </svg>
-      </div>
-      <div className="space-y-1.5">
-        <span className="inline-block text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-500/40">
-          Owner Only &middot; Protected in Public Demo
-        </span>
-        <h2 className="text-lg font-black text-slate-900 dark:text-white">{title}</h2>
-        <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-200 leading-relaxed">{description}</p>
-      </div>
-      <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
-        <button
-          type="button"
-          onClick={() => setActiveTab("studio")}
-          className="px-4 py-2.5 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-white cursor-pointer"
-        >
-          Back to Demo Studio
-        </button>
-        <button
-          type="button"
-          onClick={() => setShowUnlockModal(true)}
-          className="px-4 py-2.5 rounded-xl text-xs font-extrabold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs cursor-pointer"
-        >
-          Unlock Owner Mode
-        </button>
+  const LockedOwnerPanel = ({
+    badge,
+    title,
+    description,
+    features,
+  }: {
+    badge: string;
+    title: string;
+    description: string;
+    features: { title: string; detail: string }[];
+  }) => (
+    <div className="max-w-4xl mx-auto space-y-5">
+      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700/80 shadow-xs p-6 sm:p-8 space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-200/80 dark:border-slate-800 pb-5">
+          <div className="flex items-start gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-500/20 border border-indigo-200 dark:border-indigo-500/40 flex items-center justify-center text-indigo-600 dark:text-indigo-300 shrink-0">
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z"
+                />
+              </svg>
+            </div>
+            <div>
+              <span className="inline-block text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-500/40">
+                {badge}
+              </span>
+              <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white mt-1.5">{title}</h2>
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-200 mt-1 leading-relaxed max-w-2xl">
+                {description}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveTab("studio")}
+              className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-white cursor-pointer"
+            >
+              Try Live Demo Studio
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowUnlockModal(true)}
+              className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs cursor-pointer"
+            >
+              Unlock Owner Mode
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <div className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-700 dark:text-indigo-300 mb-3">
+            Included Capabilities in Full Owner Mode
+          </div>
+          <div className="grid sm:grid-cols-2 gap-3.5">
+            {features.map((feat, idx) => (
+              <div
+                key={idx}
+                className="rounded-2xl bg-slate-50 dark:bg-slate-800/75 border border-slate-200 dark:border-slate-700 p-4 space-y-1.5"
+              >
+                <div className="flex items-center gap-2">
+                  <span className="w-6 h-6 rounded-lg bg-indigo-100 dark:bg-indigo-500/25 text-indigo-700 dark:text-indigo-200 text-xs font-black flex items-center justify-center shrink-0">
+                    {idx + 1}
+                  </span>
+                  <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">{feat.title}</h3>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-200 leading-relaxed">{feat.detail}</p>
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -468,8 +509,31 @@ export default function PitchFlowDashboard() {
         {activeTab === "tracker" &&
           (isDemoSandbox ? (
             <LockedOwnerPanel
-              title="Outreach Tracker & Follow-Ups"
-              description="Your personal application history, company notes, and 1-click follow-up automation are strictly private and protected by server-side authentication."
+              badge="Owner Protected · Outreach Pipeline"
+              title="Outreach Tracker, Analytics & 1-Click Follow-Ups"
+              description="Live personal application records are protected in Public Demo Mode. Below is the complete workflow available once unlocked with your Owner Passcode."
+              features={[
+                {
+                  title: "Pipeline KPIs & Response Analytics",
+                  detail:
+                    "Tracks total pitches, Gmail drafts, sent applications, replies/offers, response rate, average AI match score, and applications due for follow-up (5+ days).",
+                },
+                {
+                  title: "Smart Duplicate Guard",
+                  detail:
+                    "Automatically checks PostgreSQL history by company name and recipient email so you never accidentally apply or pitch the same organization twice.",
+                },
+                {
+                  title: "1-Click AI Follow-Up Drafter",
+                  detail:
+                    "Drafts short, natural follow-up emails referencing your original subject and message, then saves to Gmail Drafts or sends directly with follow-up counting.",
+                },
+                {
+                  title: "Responsive Cards, Table & CSV Export",
+                  detail:
+                    "Search and filter by mode or status across mobile 3-tier cards and a paginated desktop table, add private interview notes, and export to CSV anytime.",
+                },
+              ]}
             />
           ) : (
             <TrackerTab
@@ -486,8 +550,31 @@ export default function PitchFlowDashboard() {
         {activeTab === "profile" &&
           (isDemoSandbox ? (
             <LockedOwnerPanel
-              title="Private Profile & PDF Document Vault"
-              description="Personal CVs, pitch decks, contact info, and GitHub/Portfolio sync settings are hidden in Public Demo Sandbox mode."
+              badge="Owner Protected · AI Knowledge Vault"
+              title="Profile Intelligence, Live Sync & Multi-PDF Vault"
+              description="Personal CVs, contact details, and synced accounts stay private on the server. Here is how PitchFlow AI learns your real background in Owner Mode."
+              features={[
+                {
+                  title: "Live GitHub & Portfolio Sync",
+                  detail:
+                    "Pulls public repositories via the GitHub REST API and extracts live content from static or JavaScript SPA portfolio websites straight into PostgreSQL.",
+                },
+                {
+                  title: "1-Click AI Profile Auto-Fill",
+                  detail:
+                    "Extracts verified skills, role headline, a first-person professional bio, and 3 clickable standout positioning angles directly from your uploaded docs and links.",
+                },
+                {
+                  title: "Multi-PDF Document Vault",
+                  detail:
+                    "Store multiple CVs, freelance proposal decks, and product brochures. Extracts PDF text for AI matching and stores raw bytes for real email attachments.",
+                },
+                {
+                  title: "AI Best-Fit Attachment Picker",
+                  detail:
+                    "For every pasted job or client brief, PitchFlow AI automatically recommends the single strongest PDF from your Vault to attach to your email.",
+                },
+              ]}
             />
           ) : (
             <ProfileVaultTab
@@ -504,8 +591,31 @@ export default function PitchFlowDashboard() {
         {activeTab === "email" &&
           (isDemoSandbox ? (
             <LockedOwnerPanel
-              title="Gmail SMTP & IMAP Credentials"
-              description="Email account details, SMTP sending, and IMAP draft saving are completely disabled and hidden from public visitors at the API level."
+              badge="Owner Protected · Inbox Delivery Engine"
+              title="Gmail Drafts (IMAP), Direct Send (SMTP) & Security"
+              description="Email credentials, sender addresses, and live delivery controls are strictly disabled and scrubbed at the API level in Public Demo Mode."
+              features={[
+                {
+                  title: "Real Gmail Drafts with PDF Attached",
+                  detail:
+                    "Appends a full RFC-5322 MIME message with your selected CV or deck attached directly into [Gmail]/Drafts via IMAP SSL so you can review before sending.",
+                },
+                {
+                  title: "Human-in-the-Loop Direct Send",
+                  detail:
+                    "Approve & Send Now delivers directly from your real Gmail, Outlook, or custom domain via SMTP SSL only after an explicit final confirmation dialog.",
+                },
+                {
+                  title: "Pluggable Provider Strategy",
+                  detail:
+                    "Built behind a clean BaseEmailProvider interface supporting SMTP/IMAP App Passwords (zero 7-day OAuth expiry) with a clean path to v2 multi-user OAuth.",
+                },
+                {
+                  title: "Live Connection Diagnostics & Lock",
+                  detail:
+                    "Tests SMTP login, IMAP login, and automatic Drafts folder detection in one click, protected by HMAC-SHA256 Bearer authentication.",
+                },
+              ]}
             />
           ) : (
             <EmailSetupTab
