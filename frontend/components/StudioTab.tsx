@@ -17,6 +17,8 @@ import {
   openAuthenticatedDocument,
 } from "../lib/types";
 
+import { ConfirmDialogOptions } from "./AlertSystem";
+
 interface StudioTabProps {
   profile: Profile | null;
   documents: VaultDocument[];
@@ -27,6 +29,7 @@ interface StudioTabProps {
   onNavigateTab: (tab: "profile" | "email" | "tracker") => void;
   notify: (msg: string, title?: string) => void;
   onError: (msg: string, title?: string) => void;
+  confirmAction: (opts: ConfirmDialogOptions) => void;
 }
 
 const MODE_OPTIONS: { id: PitchType; title: string; desc: string }[] = [
@@ -64,6 +67,7 @@ export default function StudioTab({
   onNavigateTab,
   notify,
   onError,
+  confirmAction,
 }: StudioTabProps) {
   const [pitchType, setPitchType] = useState<PitchType>("job_application");
   const [tone, setTone] = useState<PitchTone>("natural_direct");
@@ -313,14 +317,24 @@ export default function StudioTab({
                 Paste Job, Client Brief, or URL
               </h2>
             </div>
-            {briefText && (
+            {(briefText || sourceUrl || customInstructions) && (
               <button
                 type="button"
-                onClick={() => {
-                  setBriefText("");
-                  setSourceUrl("");
-                  setCustomInstructions("");
-                }}
+                onClick={() =>
+                  confirmAction({
+                    title: "Clear Opportunity Input?",
+                    message:
+                      "Are you sure you want to clear the pasted URL, opportunity brief, and custom instructions?",
+                    confirmLabel: "Yes, Clear",
+                    cancelLabel: "Keep Editing",
+                    variant: "warning",
+                    onConfirm: () => {
+                      setBriefText("");
+                      setSourceUrl("");
+                      setCustomInstructions("");
+                    },
+                  })
+                }
                 className="text-xs font-semibold text-slate-500 dark:text-slate-200 hover:text-rose-600 dark:hover:text-rose-300 cursor-pointer"
               >
                 Clear

@@ -513,6 +513,7 @@ export default function PitchFlowDashboard() {
             onNavigateTab={(t) => setActiveTab(t)}
             notify={notify}
             onError={handleError}
+            confirmAction={confirmAction}
           />
         )}
 
