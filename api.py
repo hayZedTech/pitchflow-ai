@@ -323,6 +323,12 @@ def sync_portfolio(payload: SyncPortfolioRequest):
     }
 
 
+@app.delete("/api/v1/profile/sync/{source}", dependencies=[Depends(auth.require_owner)])
+def clear_profile_sync(source: Literal["github", "portfolio"]):
+    updated = db.clear_synced_context(source)
+    return {"cleared": source, "profile": updated}
+
+
 @app.post("/api/v1/profile/auto-fill", dependencies=[Depends(auth.require_owner)])
 def auto_fill_profile(payload: ProfileAutoFillRequest):
     profile = db.get_profile()

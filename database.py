@@ -1,4 +1,5 @@
 import os
+import re
 import json
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -137,6 +138,14 @@ def get_profile() -> dict:
     d = dict(row)
     d["last_synced_at"] = _iso(d.get("last_synced_at"))
     d["updated_at"] = _iso(d.get("updated_at"))
+    if not d.get("github_username") and d.get("github_synced_context"):
+        m = re.search(r"GitHub Profile:\s*https?://github\.com/([A-Za-z0-9\-_]+)", d["github_synced_context"])
+        if m:
+            d["github_username"] = m.group(1).strip()
+    if not d.get("portfolio_url") and d.get("portfolio_synced_context"):
+        m = re.search(r"Portfolio URL:\s*(https?://\S+)", d["portfolio_synced_context"])
+        if m:
+            d["portfolio_url"] = m.group(1).strip()
     return d
 
 
@@ -220,9 +229,17 @@ def save_synced_context(field: str, value: str, extra_updates: dict | None = Non
         cur.execute("SELECT id FROM pitchflow_profile ORDER BY id ASC LIMIT 1")
         existing = cur.fetchone()
         if not existing:
+            cols = [field, "last_synced_at", "updated_at"]
+            vals: list = [value, now, now]
+            if extra_updates:
+                for col, col_val in extra_updates.items():
+                    if col in ("github_username", "portfolio_url"):
+                        cols.append(col)
+                        vals.append(col_val)
+            placeholders = ", ".join(["%s"] * len(cols))
             cur.execute(
-                f"INSERT INTO pitchflow_profile ({field}, last_synced_at, updated_at) VALUES (%s, %s, %s) RETURNING *",
-                (value, now, now),
+                f"INSERT INTO pitchflow_profile ({', '.join(cols)}) VALUES ({placeholders}) RETURNING *",
+                vals,
             )
             row = dict(cur.fetchone())
         else:
@@ -239,6 +256,30 @@ def save_synced_context(field: str, value: str, extra_updates: dict | None = Non
                 params,
             )
             row = dict(cur.fetchone())
+    row["last_synced_at"] = _iso(row.get("last_synced_at"))
+    row["updated_at"] = _iso(row.get("updated_at"))
+    return row
+
+
+def clear_synced_context(source: str) -> dict:
+    if source == "github":
+        ctx_col, url_col = "github_synced_context", "github_username"
+    elif source == "portfolio":
+        ctx_col, url_col = "portfolio_synced_context", "portfolio_url"
+    else:
+        raise ValueError("Invalid sync source. Use 'github' or 'portfolio'.")
+
+    now = datetime.now(timezone.utc)
+    with get_conn() as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute("SELECT id FROM pitchflow_profile ORDER BY id ASC LIMIT 1")
+        existing = cur.fetchone()
+        if not existing:
+            return get_profile()
+        cur.execute(
+            f"UPDATE pitchflow_profile SET {ctx_col} = '', {url_col} = '', updated_at = %s WHERE id = %s RETURNING *",
+            (now, existing["id"]),
+        )
+        row = dict(cur.fetchone())
     row["last_synced_at"] = _iso(row.get("last_synced_at"))
     row["updated_at"] = _iso(row.get("updated_at"))
     return row

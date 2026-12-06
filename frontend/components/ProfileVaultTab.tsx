@@ -383,6 +383,29 @@ export default function ProfileVaultTab({
     }
   }
 
+  function handleClearSync(source: "github" | "portfolio") {
+    const label = source === "github" ? "GitHub Repositories" : "Portfolio Website";
+    confirmAction({
+      title: `Clear Synced ${label}?`,
+      message: `Are you sure you want to delete your synced ${label.toLowerCase()} data from PitchFlow AI? You can re-sync anytime.`,
+      confirmLabel: "Yes, Clear Sync",
+      cancelLabel: "Keep Synced",
+      variant: "danger",
+      onConfirm: async () => {
+        try {
+          const res = await apiFetch(`/api/v1/profile/sync/${source}`, { method: "DELETE" });
+          if (!res.ok) throw new Error(`Failed to clear ${label}`);
+          if (source === "github") setGithubUsername("");
+          if (source === "portfolio") setPortfolioUrl("");
+          await onRefresh();
+          notify(`Cleared synced ${label.toLowerCase()} cleanly.`, "Sync Cleared");
+        } catch (err) {
+          onError(err instanceof Error ? err.message : "Could not clear sync", "Clear Failed");
+        }
+      },
+    });
+  }
+
   async function handleUploadDocument(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedFile || !docLabel.trim()) {
@@ -537,12 +560,22 @@ export default function ProfileVaultTab({
 
             <div className="grid sm:grid-cols-2 gap-3.5">
               <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <label className="text-xs font-bold text-slate-900 dark:text-white">GitHub Username</label>
                   {profile?.github_synced_context && (
-                    <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                      Synced ({profile.github_synced_context.length.toLocaleString()} chars)
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                        Synced ({profile.github_synced_context.length.toLocaleString()} chars)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleClearSync("github")}
+                        title="Clear synced GitHub data"
+                        className="text-[10px] font-bold text-rose-600 dark:text-rose-300 hover:underline cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    </div>
                   )}
                 </div>
                 <div className="flex gap-2">
@@ -558,18 +591,28 @@ export default function ProfileVaultTab({
                     onClick={handleSyncGithub}
                     className="shrink-0 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-700 text-white disabled:opacity-50 cursor-pointer"
                   >
-                    {syncingGithub ? "Syncing..." : "Sync"}
+                    {syncingGithub ? "Syncing..." : profile?.github_synced_context ? "Re-Sync" : "Sync"}
                   </button>
                 </div>
               </div>
 
               <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <label className="text-xs font-bold text-slate-900 dark:text-white">Portfolio Website URL</label>
                   {profile?.portfolio_synced_context && (
-                    <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                      Synced ({profile.portfolio_synced_context.length.toLocaleString()} chars)
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                        Synced ({profile.portfolio_synced_context.length.toLocaleString()} chars)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleClearSync("portfolio")}
+                        title="Clear synced portfolio data"
+                        className="text-[10px] font-bold text-rose-600 dark:text-rose-300 hover:underline cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    </div>
                   )}
                 </div>
                 <div className="flex gap-2">
@@ -585,7 +628,7 @@ export default function ProfileVaultTab({
                     onClick={handleSyncPortfolio}
                     className="shrink-0 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-700 text-white disabled:opacity-50 cursor-pointer"
                   >
-                    {syncingPortfolio ? "Syncing..." : "Sync"}
+                    {syncingPortfolio ? "Syncing..." : profile?.portfolio_synced_context ? "Re-Sync" : "Sync"}
                   </button>
                 </div>
               </div>
@@ -658,21 +701,37 @@ export default function ProfileVaultTab({
                       setHeadlineDropdownOpen(true);
                     }}
                     placeholder="Pick a role or type your own..."
-                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-300 rounded-xl pl-3 pr-8 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-300 rounded-xl pl-3 pr-14 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      setHeadlineDropdownOpen((v) => !v);
-                    }}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-300 cursor-pointer"
-                  >
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
-                    </svg>
-                  </button>
+                  <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                    {headline && (
+                      <button
+                        type="button"
+                        aria-label="Clear headline"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          setHeadline("");
+                          setHeadlineDropdownOpen(true);
+                        }}
+                        className="w-5 h-5 rounded-full flex items-center justify-center text-slate-400 hover:text-rose-600 dark:text-slate-300 dark:hover:text-rose-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 text-sm font-bold leading-none cursor-pointer"
+                      >
+                        &times;
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        setHeadlineDropdownOpen((v) => !v);
+                      }}
+                      className="text-slate-400 dark:text-slate-300 cursor-pointer"
+                    >
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
+                      </svg>
+                    </button>
+                  </div>
                 </div>
 
                 {headlineDropdownOpen && (
@@ -1013,21 +1072,37 @@ export default function ProfileVaultTab({
                   }}
                   placeholder="Pick a suggestion or type a custom label..."
                   required
-                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-300 rounded-xl pl-3 pr-8 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-300 rounded-xl pl-3 pr-14 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    setDocLabelDropdownOpen((v) => !v);
-                  }}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-300 cursor-pointer"
-                >
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
-                  </svg>
-                </button>
+                <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                  {docLabel && (
+                    <button
+                      type="button"
+                      aria-label="Clear document label"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        setDocLabel("");
+                        setDocLabelDropdownOpen(true);
+                      }}
+                      className="w-5 h-5 rounded-full flex items-center justify-center text-slate-400 hover:text-rose-600 dark:text-slate-300 dark:hover:text-rose-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 text-sm font-bold leading-none cursor-pointer"
+                    >
+                      &times;
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setDocLabelDropdownOpen((v) => !v);
+                    }}
+                    className="text-slate-400 dark:text-slate-300 cursor-pointer"
+                  >
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
+                    </svg>
+                  </button>
+                </div>
               </div>
 
               {docLabelDropdownOpen && categoryLabelSuggestions.length > 0 && (

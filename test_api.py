@@ -500,5 +500,15 @@ def test_generate_pitch_blocks_hallucinated_recipient_email(mock_call):
     assert out_real["recipient_email"] == "hr@cyberdome.net"
 
 
+@patch("api.db.clear_synced_context")
+def test_clear_profile_sync_endpoint(mock_clear):
+    mock_clear.return_value = {"github_username": "", "github_synced_context": ""}
+    res = client.delete("/api/v1/profile/sync/github")
+    assert res.status_code == 200
+    assert res.json()["cleared"] == "github"
+    mock_clear.assert_called_once_with("github")
+
+
+
 
 
