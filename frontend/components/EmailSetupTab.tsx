@@ -60,10 +60,14 @@ export default function EmailSetupTab({
                   emailStatus?.configured ? "bg-emerald-500" : "bg-amber-500"
                 }`}
               />
-              {emailStatus?.configured ? "SMTP + IMAP Configured" : "Not Configured Yet"}
+              {emailStatus?.configured
+                ? emailStatus.provider === "gmail_api"
+                  ? "Gmail API (HTTPS 443) Active"
+                  : "SMTP + IMAP Configured"
+                : "Not Configured Yet"}
             </span>
             <h2 className="text-base font-extrabold text-slate-900 dark:text-white mt-1.5">
-              Connected Inbox Provider ({emailStatus?.provider || "smtp_imap"})
+              Connected Inbox Provider ({emailStatus?.provider === "gmail_api" ? "Gmail API over HTTPS" : emailStatus?.provider || "smtp_imap"})
             </h2>
           </div>
 
@@ -73,7 +77,7 @@ export default function EmailSetupTab({
             onClick={handleTestConnection}
             className="px-4 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50 cursor-pointer"
           >
-            {testing ? "Testing SMTP & IMAP..." : "Test Live Connection"}
+            {testing ? "Testing Connection..." : "Test Live Connection"}
           </button>
         </div>
 
@@ -81,17 +85,21 @@ export default function EmailSetupTab({
           <div className="rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 p-3.5">
             <div className="text-slate-500 dark:text-slate-200 font-semibold">Sender Account</div>
             <div className="font-mono font-bold text-slate-900 dark:text-white mt-1">
-              {emailStatus?.configured ? emailStatus.email_address : "Not set in .env"}
+              {emailStatus?.configured ? emailStatus.email_address || "Resolved via Gmail API" : "Not set in .env"}
             </div>
           </div>
           <div className="rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 p-3.5">
-            <div className="text-slate-500 dark:text-slate-200 font-semibold">Outbound SMTP (Direct Send)</div>
+            <div className="text-slate-500 dark:text-slate-200 font-semibold">
+              {emailStatus?.provider === "gmail_api" ? "Direct Send Transport" : "Outbound SMTP (Direct Send)"}
+            </div>
             <div className="font-mono font-bold text-slate-900 dark:text-white mt-1">
               {emailStatus?.smtp_host || "smtp.gmail.com"}:{emailStatus?.smtp_port || 465}
             </div>
           </div>
           <div className="rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 p-3.5">
-            <div className="text-slate-500 dark:text-slate-200 font-semibold">IMAP Drafts Sync</div>
+            <div className="text-slate-500 dark:text-slate-200 font-semibold">
+              {emailStatus?.provider === "gmail_api" ? "Drafts Sync Transport" : "IMAP Drafts Sync"}
+            </div>
             <div className="font-mono font-bold text-slate-900 dark:text-white mt-1">
               {emailStatus?.imap_host || "imap.gmail.com"}:{emailStatus?.imap_port || 993}
             </div>

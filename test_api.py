@@ -511,6 +511,83 @@ def test_clear_profile_sync_endpoint(mock_clear):
     mock_clear.assert_called_once_with("github", link_value="hayZedTech")
 
 
+def test_gmail_api_provider_auto_detect_and_https_delivery(monkeypatch):
+    import email_provider
+
+    monkeypatch.setenv("EMAIL_PROVIDER", "auto")
+    monkeypatch.setenv("GMAIL_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("GMAIL_CLIENT_SECRET", "test-client-secret")
+    monkeypatch.setenv("GMAIL_REFRESH_TOKEN", "test-refresh-token")
+    monkeypatch.setenv("EMAIL_ADDRESS", "sender@gmail.com")
+    monkeypatch.setenv("EMAIL_SENDER_NAME", "Test User")
+
+    provider = email_provider.get_email_provider()
+    assert isinstance(provider, email_provider.GmailApiEmailProvider)
+    assert provider.get_status()["provider"] == "gmail_api"
+
+    class FakeResp:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = str(payload)
+
+        def json(self):
+            return self._payload
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, data=None, headers=None, json=None):
+            if "oauth2.googleapis.com/token" in url:
+                return FakeResp(200, {"access_token": "ya29.fake", "expires_in": 3600})
+            if url.endswith("/messages/send"):
+                assert json and json.get("raw")
+                return FakeResp(200, {"id": "msg_123"})
+            if url.endswith("/drafts"):
+                assert json and json.get("message", {}).get("raw")
+                return FakeResp(200, {"id": "draft_456"})
+            return FakeResp(404, {})
+
+        def get(self, url, headers=None):
+            if url.endswith("/profile"):
+                return FakeResp(200, {"emailAddress": "sender@gmail.com"})
+            return FakeResp(404, {})
+
+    monkeypatch.setattr(email_provider.httpx, "Client", FakeClient)
+
+    conn = provider.test_connection()
+    assert conn["ok"] is True
+    assert conn["email_address"] == "sender@gmail.com"
+
+    sent = provider.send_email(
+        to_email="hiring@company.com",
+        subject="Application",
+        body="Hello team",
+        attachment_filename="CV.pdf",
+        attachment_bytes=b"%PDF-1.4 fake",
+    )
+    assert sent["mode"] == "gmail_api_sent"
+    assert sent["message_id"] == "msg_123"
+
+    draft = provider.save_draft(
+        to_email="hiring@company.com",
+        subject="Application",
+        body="Hello team",
+        attachment_filename="CV.pdf",
+        attachment_bytes=b"%PDF-1.4 fake",
+    )
+    assert draft["mode"] == "gmail_draft"
+    assert draft["draft_id"] == "draft_456"
+
+
+
 
 
 

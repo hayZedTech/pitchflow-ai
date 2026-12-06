@@ -1,3 +1,4 @@
+import base64
 import os
 import imaplib
 import smtplib
@@ -7,6 +8,7 @@ import time
 from abc import ABC, abstractmethod
 from email.message import EmailMessage
 from email.utils import formataddr
+import httpx
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -324,8 +326,212 @@ class SmtpImapEmailProvider(BaseEmailProvider):
         }
 
 
+class GmailApiEmailProvider(BaseEmailProvider):
+    """Gmail REST API over HTTPS (port 443) using an OAuth 2.0 refresh token.
+
+    Works on all cloud hosts (including Render Free Tier where SMTP ports 465/587 are blocked).
+    """
+
+    TOKEN_URL = "https://oauth2.googleapis.com/token"
+    GMAIL_API_BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
+
+    def __init__(self):
+        self.client_id = os.getenv("GMAIL_CLIENT_ID", "").strip()
+        self.client_secret = os.getenv("GMAIL_CLIENT_SECRET", "").strip()
+        self.refresh_token = os.getenv("GMAIL_REFRESH_TOKEN", "").strip()
+        self.email_address = os.getenv("EMAIL_ADDRESS", "").strip()
+        self.sender_name = os.getenv("EMAIL_SENDER_NAME", "").strip()
+        self._cached_token: str | None = None
+        self._token_expires_at: float = 0.0
+
+    def is_configured(self) -> bool:
+        return bool(self.client_id and self.client_secret and self.refresh_token)
+
+    def _require_configured(self) -> None:
+        if not self.is_configured():
+            raise EmailConfigError(
+                "Gmail API credentials are not configured. Set GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, and GMAIL_REFRESH_TOKEN."
+            )
+
+    def _get_access_token(self) -> str:
+        self._require_configured()
+        now = time.time()
+        if self._cached_token and now < self._token_expires_at - 60:
+            return self._cached_token
+
+        with httpx.Client(timeout=20.0) as client:
+            resp = client.post(
+                self.TOKEN_URL,
+                data={
+                    "client_id": self.client_id,
+                    "client_secret": self.client_secret,
+                    "refresh_token": self.refresh_token,
+                    "grant_type": "refresh_token",
+                },
+            )
+        if resp.status_code != 200:
+            err_text = resp.text[:300]
+            if "invalid_grant" in err_text:
+                raise RuntimeError(
+                    "Gmail refresh token is expired or revoked (invalid_grant). "
+                    "Make sure your Google Cloud OAuth Consent Screen is set to 'In Production' and re-run scripts/get_gmail_token.py."
+                )
+            raise RuntimeError(f"Gmail OAuth token refresh failed ({resp.status_code}): {err_text}")
+
+        data = resp.json()
+        token = data.get("access_token", "")
+        if not token:
+            raise RuntimeError("Gmail OAuth token response did not include an access_token.")
+        expires_in = int(data.get("expires_in", 3500))
+        self._cached_token = token
+        self._token_expires_at = now + expires_in
+        return token
+
+    def _resolve_sender_email(self, access_token: str) -> str:
+        if self.email_address:
+            return self.email_address
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.get(
+                f"{self.GMAIL_API_BASE}/profile",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+        if resp.status_code == 200:
+            addr = resp.json().get("emailAddress", "").strip()
+            if addr:
+                self.email_address = addr
+                return addr
+        return "me"
+
+    def get_status(self) -> dict:
+        return {
+            "provider": "gmail_api",
+            "configured": self.is_configured(),
+            "email_address": self.email_address if self.is_configured() else "",
+            "masked_email": mask_email(self.email_address) if self.is_configured() else "",
+            "sender_name": self.sender_name,
+            "smtp_host": "gmail.googleapis.com (HTTPS)",
+            "smtp_port": 443,
+            "imap_host": "gmail.googleapis.com (HTTPS)",
+            "imap_port": 443,
+        }
+
+    def test_connection(self) -> dict:
+        access_token = self._get_access_token()
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.get(
+                f"{self.GMAIL_API_BASE}/profile",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+        if resp.status_code != 200:
+            raise RuntimeError(f"Gmail API profile check failed ({resp.status_code}): {resp.text[:300]}")
+        profile_email = resp.json().get("emailAddress", self.email_address or "Gmail Account")
+        self.email_address = profile_email
+        return {
+            "ok": True,
+            "smtp_ok": True,
+            "imap_ok": True,
+            "drafts_folder": "Gmail Drafts (HTTPS API)",
+            "email_address": profile_email,
+            "message": f"Connected to Gmail API over HTTPS (port 443) as {profile_email}. Both Send Now and Save to Gmail Drafts are ready.",
+        }
+
+    def save_draft(
+        self,
+        to_email: str,
+        subject: str,
+        body: str,
+        attachment_filename: str | None = None,
+        attachment_bytes: bytes | None = None,
+        attachment_mime: str = "application/pdf",
+    ) -> dict:
+        if not to_email or not to_email.strip():
+            raise ValueError("Recipient email is required to save a draft.")
+        access_token = self._get_access_token()
+        from_email = self._resolve_sender_email(access_token)
+        msg = build_mime_message(
+            from_email=from_email,
+            sender_name=self.sender_name,
+            to_email=to_email,
+            subject=subject,
+            body=body,
+            attachment_filename=attachment_filename,
+            attachment_bytes=attachment_bytes,
+            attachment_mime=attachment_mime,
+        )
+        raw_b64 = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
+        with httpx.Client(timeout=25.0) as client:
+            resp = client.post(
+                f"{self.GMAIL_API_BASE}/drafts",
+                headers={"Authorization": f"Bearer {access_token}"},
+                json={"message": {"raw": raw_b64}},
+            )
+        if resp.status_code not in (200, 201):
+            raise RuntimeError(f"Gmail API draft creation failed ({resp.status_code}): {resp.text[:300]}")
+        draft_id = resp.json().get("id", "")
+        return {
+            "mode": "gmail_draft",
+            "folder": "Gmail Drafts (HTTPS API)",
+            "draft_id": draft_id,
+            "to_email": to_email.strip(),
+            "attached_filename": attachment_filename,
+            "message": f"Saved to Gmail Drafts with {attachment_filename}."
+            if attachment_filename
+            else "Saved to Gmail Drafts.",
+        }
+
+    def send_email(
+        self,
+        to_email: str,
+        subject: str,
+        body: str,
+        attachment_filename: str | None = None,
+        attachment_bytes: bytes | None = None,
+        attachment_mime: str = "application/pdf",
+    ) -> dict:
+        if not to_email or not to_email.strip():
+            raise ValueError("Recipient email is required to send an email.")
+        access_token = self._get_access_token()
+        from_email = self._resolve_sender_email(access_token)
+        msg = build_mime_message(
+            from_email=from_email,
+            sender_name=self.sender_name,
+            to_email=to_email,
+            subject=subject,
+            body=body,
+            attachment_filename=attachment_filename,
+            attachment_bytes=attachment_bytes,
+            attachment_mime=attachment_mime,
+        )
+        raw_b64 = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
+        with httpx.Client(timeout=25.0) as client:
+            resp = client.post(
+                f"{self.GMAIL_API_BASE}/messages/send",
+                headers={"Authorization": f"Bearer {access_token}"},
+                json={"raw": raw_b64},
+            )
+        if resp.status_code not in (200, 201):
+            raise RuntimeError(f"Gmail API send failed ({resp.status_code}): {resp.text[:300]}")
+        msg_id = resp.json().get("id", "")
+        return {
+            "mode": "gmail_api_sent",
+            "message_id": msg_id,
+            "to_email": to_email.strip(),
+            "attached_filename": attachment_filename,
+            "message": f"Email sent via Gmail API to {to_email.strip()} with {attachment_filename}."
+            if attachment_filename
+            else f"Email sent via Gmail API to {to_email.strip()}.",
+        }
+
+
 def get_email_provider() -> BaseEmailProvider:
-    provider_name = os.getenv("EMAIL_PROVIDER", "smtp_imap").strip().lower()
+    provider_name = os.getenv("EMAIL_PROVIDER", "auto").strip().lower()
+    if provider_name == "gmail_api":
+        return GmailApiEmailProvider()
     if provider_name == "smtp_imap":
         return SmtpImapEmailProvider()
+
+    # Auto-detect: prefer Gmail API over HTTPS (works on Render Free Tier) when configured
+    gmail_api = GmailApiEmailProvider()
+    if gmail_api.is_configured():
+        return gmail_api
     return SmtpImapEmailProvider()
