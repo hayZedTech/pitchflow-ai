@@ -100,6 +100,13 @@ def init_db() -> None:
                 ON pitchflow_pitches (LOWER(recipient_email));
             CREATE INDEX IF NOT EXISTS idx_pitchflow_pitches_created
                 ON pitchflow_pitches (created_at DESC);
+
+            ALTER TABLE pitchflow_profile
+                ADD COLUMN IF NOT EXISTS standout_angles JSONB NOT NULL DEFAULT '[]'::jsonb;
+            ALTER TABLE pitchflow_profile
+                ADD COLUMN IF NOT EXISTS synced_github_links JSONB NOT NULL DEFAULT '[]'::jsonb;
+            ALTER TABLE pitchflow_profile
+                ADD COLUMN IF NOT EXISTS synced_portfolio_links JSONB NOT NULL DEFAULT '[]'::jsonb;
             """
         )
 
@@ -110,6 +117,72 @@ def _iso(val) -> str | None:
     if isinstance(val, datetime):
         return val.isoformat()
     return str(val)
+
+
+def _parse_json_list(val) -> list:
+    if isinstance(val, list):
+        return val
+    if isinstance(val, str):
+        try:
+            parsed = json.loads(val)
+            return parsed if isinstance(parsed, list) else []
+        except Exception:
+            return []
+    return []
+
+
+def _norm_link(value: str) -> str:
+    return value.strip().rstrip("/").lower()
+
+
+def _format_profile(row: dict) -> dict:
+    d = dict(row)
+    d["last_synced_at"] = _iso(d.get("last_synced_at"))
+    d["updated_at"] = _iso(d.get("updated_at"))
+    d["standout_angles"] = _parse_json_list(d.get("standout_angles"))
+    d["synced_github_links"] = _parse_json_list(d.get("synced_github_links"))
+    d["synced_portfolio_links"] = _parse_json_list(d.get("synced_portfolio_links"))
+
+    if not d.get("github_username") and d.get("github_synced_context"):
+        m = re.search(r"GitHub Profile:\s*https?://github\.com/([A-Za-z0-9\-_]+)", d["github_synced_context"])
+        if m:
+            d["github_username"] = m.group(1).strip()
+    if not d.get("portfolio_url") and d.get("portfolio_synced_context"):
+        m = re.search(r"Portfolio URL:\s*(https?://\S+)", d["portfolio_synced_context"])
+        if m:
+            d["portfolio_url"] = m.group(1).strip()
+
+    if not d["synced_github_links"] and d.get("github_username") and d.get("github_synced_context"):
+        d["synced_github_links"] = [
+            {
+                "value": d["github_username"],
+                "chars": len(d["github_synced_context"]),
+                "synced_at": d.get("last_synced_at"),
+                "context": d["github_synced_context"],
+            }
+        ]
+    if not d["synced_portfolio_links"] and d.get("portfolio_url") and d.get("portfolio_synced_context"):
+        d["synced_portfolio_links"] = [
+            {
+                "value": d["portfolio_url"],
+                "chars": len(d["portfolio_synced_context"]),
+                "synced_at": d.get("last_synced_at"),
+                "context": d["portfolio_synced_context"],
+            }
+        ]
+
+    # Strip heavy context from the link metadata list sent to the frontend
+    d["synced_github_links"] = [
+        {"value": item.get("value", ""), "chars": int(item.get("chars", 0)), "synced_at": item.get("synced_at")}
+        for item in d["synced_github_links"]
+        if item.get("value")
+    ]
+    d["synced_portfolio_links"] = [
+        {"value": item.get("value", ""), "chars": int(item.get("chars", 0)), "synced_at": item.get("synced_at")}
+        for item in d["synced_portfolio_links"]
+        if item.get("value")
+    ]
+    return d
 
 
 def get_profile() -> dict:
@@ -131,22 +204,14 @@ def get_profile() -> dict:
             "skills_summary": "",
             "github_synced_context": "",
             "portfolio_synced_context": "",
+            "standout_angles": [],
+            "synced_github_links": [],
+            "synced_portfolio_links": [],
             "default_tone": "natural_direct",
             "last_synced_at": None,
             "updated_at": None,
         }
-    d = dict(row)
-    d["last_synced_at"] = _iso(d.get("last_synced_at"))
-    d["updated_at"] = _iso(d.get("updated_at"))
-    if not d.get("github_username") and d.get("github_synced_context"):
-        m = re.search(r"GitHub Profile:\s*https?://github\.com/([A-Za-z0-9\-_]+)", d["github_synced_context"])
-        if m:
-            d["github_username"] = m.group(1).strip()
-    if not d.get("portfolio_url") and d.get("portfolio_synced_context"):
-        m = re.search(r"Portfolio URL:\s*(https?://\S+)", d["portfolio_synced_context"])
-        if m:
-            d["portfolio_url"] = m.group(1).strip()
-    return d
+    return _format_profile(row)
 
 
 def upsert_profile(data: dict) -> dict:
@@ -215,74 +280,158 @@ def upsert_profile(data: dict) -> dict:
                     now,
                 ),
             )
-        row = dict(cur.fetchone())
-    row["last_synced_at"] = _iso(row.get("last_synced_at"))
-    row["updated_at"] = _iso(row.get("updated_at"))
-    return row
+        row = cur.fetchone()
+    return _format_profile(row)
 
 
 def save_synced_context(field: str, value: str, extra_updates: dict | None = None) -> dict:
-    if field not in ("github_synced_context", "portfolio_synced_context"):
+    if field == "github_synced_context":
+        links_col, primary_col = "synced_github_links", "github_username"
+    elif field == "portfolio_synced_context":
+        links_col, primary_col = "synced_portfolio_links", "portfolio_url"
+    else:
         raise ValueError("Invalid sync context field.")
+
     now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
+    link_val = ((extra_updates or {}).get(primary_col) or "").strip()
+
     with get_conn() as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
-        cur.execute("SELECT id FROM pitchflow_profile ORDER BY id ASC LIMIT 1")
+        cur.execute("SELECT * FROM pitchflow_profile ORDER BY id ASC LIMIT 1")
         existing = cur.fetchone()
+
+        items = _parse_json_list(existing.get(links_col)) if existing else []
+        # Seed legacy single synced link if migrating from earlier row
+        if existing and not items and existing.get(field):
+            legacy_val = (existing.get(primary_col) or "").strip()
+            if not legacy_val and field == "github_synced_context":
+                m = re.search(r"GitHub Profile:\s*https?://github\.com/([A-Za-z0-9\-_]+)", existing[field])
+                legacy_val = m.group(1).strip() if m else ""
+            if not legacy_val and field == "portfolio_synced_context":
+                m = re.search(r"Portfolio URL:\s*(https?://\S+)", existing[field])
+                legacy_val = m.group(1).strip() if m else ""
+            if legacy_val:
+                items = [
+                    {
+                        "value": legacy_val,
+                        "chars": len(existing[field]),
+                        "synced_at": _iso(existing.get("last_synced_at")),
+                        "context": existing[field],
+                    }
+                ]
+
+        # Deduplicate: update in place if same normalized link already exists, otherwise append
+        if link_val:
+            norm = _norm_link(link_val)
+            new_entry = {
+                "value": link_val,
+                "chars": len(value),
+                "synced_at": now_iso,
+                "context": value,
+            }
+            replaced = False
+            for idx, it in enumerate(items):
+                if _norm_link(str(it.get("value", ""))) == norm:
+                    items[idx] = new_entry
+                    replaced = True
+                    break
+            if not replaced:
+                items.append(new_entry)
+
+        combined_context = "\n\n---\n\n".join(
+            [str(it.get("context", "")).strip() for it in items if it.get("context")]
+        ) or value
+
         if not existing:
-            cols = [field, "last_synced_at", "updated_at"]
-            vals: list = [value, now, now]
-            if extra_updates:
-                for col, col_val in extra_updates.items():
-                    if col in ("github_username", "portfolio_url"):
-                        cols.append(col)
-                        vals.append(col_val)
-            placeholders = ", ".join(["%s"] * len(cols))
             cur.execute(
-                f"INSERT INTO pitchflow_profile ({', '.join(cols)}) VALUES ({placeholders}) RETURNING *",
-                vals,
+                f"""
+                INSERT INTO pitchflow_profile ({field}, {primary_col}, {links_col}, last_synced_at, updated_at)
+                VALUES (%s, %s, %s::jsonb, %s, %s)
+                RETURNING *
+                """,
+                (combined_context, link_val, json.dumps(items), now, now),
             )
-            row = dict(cur.fetchone())
+            row = cur.fetchone()
         else:
-            sets = [f"{field} = %s", "last_synced_at = %s", "updated_at = %s"]
-            params: list = [value, now, now]
-            if extra_updates:
-                for col, col_val in extra_updates.items():
-                    if col in ("github_username", "portfolio_url"):
-                        sets.append(f"{col} = %s")
-                        params.append(col_val)
-            params.append(existing["id"])
             cur.execute(
-                f"UPDATE pitchflow_profile SET {', '.join(sets)} WHERE id = %s RETURNING *",
-                params,
+                f"""
+                UPDATE pitchflow_profile
+                SET {field} = %s,
+                    {primary_col} = %s,
+                    {links_col} = %s::jsonb,
+                    last_synced_at = %s,
+                    updated_at = %s
+                WHERE id = %s
+                RETURNING *
+                """,
+                (combined_context, link_val or existing.get(primary_col, ""), json.dumps(items), now, now, existing["id"]),
             )
-            row = dict(cur.fetchone())
-    row["last_synced_at"] = _iso(row.get("last_synced_at"))
-    row["updated_at"] = _iso(row.get("updated_at"))
-    return row
+            row = cur.fetchone()
+    return _format_profile(row)
 
 
-def clear_synced_context(source: str) -> dict:
+def clear_synced_context(source: str, link_value: str | None = None) -> dict:
     if source == "github":
-        ctx_col, url_col = "github_synced_context", "github_username"
+        ctx_col, url_col, links_col = "github_synced_context", "github_username", "synced_github_links"
     elif source == "portfolio":
-        ctx_col, url_col = "portfolio_synced_context", "portfolio_url"
+        ctx_col, url_col, links_col = "portfolio_synced_context", "portfolio_url", "synced_portfolio_links"
     else:
         raise ValueError("Invalid sync source. Use 'github' or 'portfolio'.")
 
     now = datetime.now(timezone.utc)
     with get_conn() as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
-        cur.execute("SELECT id FROM pitchflow_profile ORDER BY id ASC LIMIT 1")
+        cur.execute("SELECT * FROM pitchflow_profile ORDER BY id ASC LIMIT 1")
         existing = cur.fetchone()
         if not existing:
             return get_profile()
+
+        if link_value and link_value.strip():
+            target_norm = _norm_link(link_value)
+            items = [
+                it for it in _parse_json_list(existing.get(links_col))
+                if _norm_link(str(it.get("value", ""))) != target_norm
+            ]
+            combined = "\n\n---\n\n".join(
+                [str(it.get("context", "")).strip() for it in items if it.get("context")]
+            )
+            next_primary = items[-1]["value"] if items else ""
+        else:
+            items = []
+            combined = ""
+            next_primary = ""
+
         cur.execute(
-            f"UPDATE pitchflow_profile SET {ctx_col} = '', {url_col} = '', updated_at = %s WHERE id = %s RETURNING *",
-            (now, existing["id"]),
+            f"""
+            UPDATE pitchflow_profile
+            SET {ctx_col} = %s,
+                {url_col} = %s,
+                {links_col} = %s::jsonb,
+                updated_at = %s
+            WHERE id = %s
+            RETURNING *
+            """,
+            (combined, next_primary, json.dumps(items), now, existing["id"]),
         )
-        row = dict(cur.fetchone())
-    row["last_synced_at"] = _iso(row.get("last_synced_at"))
-    row["updated_at"] = _iso(row.get("updated_at"))
-    return row
+        row = cur.fetchone()
+    return _format_profile(row)
+
+
+def save_standout_angles(angles: list[str]) -> None:
+    clean = [str(a).strip() for a in angles if str(a).strip()]
+    now = datetime.now(timezone.utc)
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT id FROM pitchflow_profile ORDER BY id ASC LIMIT 1")
+        existing = cur.fetchone()
+        if existing:
+            cur.execute(
+                "UPDATE pitchflow_profile SET standout_angles = %s::jsonb, updated_at = %s WHERE id = %s",
+                (json.dumps(clean), now, existing[0]),
+            )
+        else:
+            cur.execute(
+                "INSERT INTO pitchflow_profile (standout_angles, updated_at) VALUES (%s::jsonb, %s)",
+                (json.dumps(clean), now),
+            )
 
 
 def list_documents(include_text: bool = False) -> list[dict]:

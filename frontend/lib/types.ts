@@ -53,6 +53,12 @@ export type PitchTone = "natural_direct" | "startup_casual" | "formal_corporate"
 export type PitchStatus = "drafted" | "gmail_draft" | "sent" | "replied" | "won" | "rejected";
 export type DocCategory = "cv" | "proposal_deck" | "brochure" | "other";
 
+export interface SyncedLinkItem {
+  value: string;
+  chars: number;
+  synced_at: string | null;
+}
+
 export interface Profile {
   id: number | null;
   full_name: string;
@@ -67,6 +73,9 @@ export interface Profile {
   skills_summary: string;
   github_synced_context: string;
   portfolio_synced_context: string;
+  standout_angles?: string[];
+  synced_github_links?: SyncedLinkItem[];
+  synced_portfolio_links?: SyncedLinkItem[];
   default_tone: PitchTone;
   last_synced_at: string | null;
   updated_at: string | null;

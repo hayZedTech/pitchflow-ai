@@ -294,6 +294,7 @@ def test_profile_auto_fill_requires_some_source(mock_get_profile, mock_list_docs
     assert res.status_code == 400
 
 
+@patch("api.db.save_standout_angles")
 @patch("api.extract_profile_from_sources")
 @patch("api.db.list_documents")
 @patch("api.db.get_profile")
@@ -301,6 +302,7 @@ def test_profile_auto_fill_returns_skills_bio_and_standout_angles(
     mock_get_profile,
     mock_list_docs,
     mock_extract,
+    mock_save_angles,
 ):
     mock_get_profile.return_value = {
         "github_synced_context": "GitHub repos: whatsflow-ai, supportflow-ai",
@@ -503,10 +505,10 @@ def test_generate_pitch_blocks_hallucinated_recipient_email(mock_call):
 @patch("api.db.clear_synced_context")
 def test_clear_profile_sync_endpoint(mock_clear):
     mock_clear.return_value = {"github_username": "", "github_synced_context": ""}
-    res = client.delete("/api/v1/profile/sync/github")
+    res = client.delete("/api/v1/profile/sync/github?value=hayZedTech")
     assert res.status_code == 200
     assert res.json()["cleared"] == "github"
-    mock_clear.assert_called_once_with("github")
+    mock_clear.assert_called_once_with("github", link_value="hayZedTech")
 
 
 

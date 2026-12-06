@@ -205,6 +205,7 @@ export default function ProfileVaultTab({
     setGithubUsername(profile.github_username || "");
     setSkillsList(parseSkillsString(profile.skills_summary || ""));
     setBio(profile.bio || "");
+    setStandoutAngles(profile.standout_angles || []);
     setDefaultTone(profile.default_tone || "natural_direct");
   }, [profile]);
 
@@ -383,22 +384,31 @@ export default function ProfileVaultTab({
     }
   }
 
-  function handleClearSync(source: "github" | "portfolio") {
+  function handleClearSync(source: "github" | "portfolio", linkValue?: string) {
     const label = source === "github" ? "GitHub Repositories" : "Portfolio Website";
+    const isSingle = Boolean(linkValue);
     confirmAction({
-      title: `Clear Synced ${label}?`,
-      message: `Are you sure you want to delete your synced ${label.toLowerCase()} data from PitchFlow AI? You can re-sync anytime.`,
-      confirmLabel: "Yes, Clear Sync",
+      title: isSingle ? `Remove Synced Link?` : `Clear All Synced ${label}?`,
+      message: isSingle
+        ? `Are you sure you want to remove "${linkValue}" from your synced ${label.toLowerCase()}?`
+        : `Are you sure you want to delete all synced ${label.toLowerCase()} data from PitchFlow AI? You can re-sync anytime.`,
+      confirmLabel: isSingle ? "Yes, Remove Link" : "Yes, Clear Sync",
       cancelLabel: "Keep Synced",
       variant: "danger",
       onConfirm: async () => {
         try {
-          const res = await apiFetch(`/api/v1/profile/sync/${source}`, { method: "DELETE" });
+          const qs = linkValue ? `?value=${encodeURIComponent(linkValue)}` : "";
+          const res = await apiFetch(`/api/v1/profile/sync/${source}${qs}`, { method: "DELETE" });
           if (!res.ok) throw new Error(`Failed to clear ${label}`);
-          if (source === "github") setGithubUsername("");
-          if (source === "portfolio") setPortfolioUrl("");
+          if (!linkValue) {
+            if (source === "github") setGithubUsername("");
+            if (source === "portfolio") setPortfolioUrl("");
+          }
           await onRefresh();
-          notify(`Cleared synced ${label.toLowerCase()} cleanly.`, "Sync Cleared");
+          notify(
+            isSingle ? `Removed "${linkValue}" from synced links.` : `Cleared synced ${label.toLowerCase()} cleanly.`,
+            "Sync Updated"
+          );
         } catch (err) {
           onError(err instanceof Error ? err.message : "Could not clear sync", "Clear Failed");
         }
@@ -594,11 +604,51 @@ export default function ProfileVaultTab({
                     {syncingGithub ? "Syncing..." : profile?.github_synced_context ? "Re-Sync" : "Sync"}
                   </button>
                 </div>
+                {(profile?.synced_github_links?.length ?? 0) > 0 && (
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <select
+                      value={
+                        profile?.synced_github_links?.some(
+                          (l) => l.value.toLowerCase() === githubUsername.trim().toLowerCase()
+                        )
+                          ? profile.synced_github_links.find(
+                              (l) => l.value.toLowerCase() === githubUsername.trim().toLowerCase()
+                            )?.value
+                          : ""
+                      }
+                      onChange={(e) => {
+                        if (e.target.value) setGithubUsername(e.target.value);
+                      }}
+                      className="flex-1 min-w-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-white rounded-lg px-2.5 py-1.5 text-[11px] font-medium"
+                    >
+                      <option value="">
+                        Synced GitHub accounts ({profile?.synced_github_links?.length})
+                      </option>
+                      {profile?.synced_github_links?.map((item) => (
+                        <option key={item.value} value={item.value}>
+                          {item.value} ({item.chars.toLocaleString()} chars)
+                        </option>
+                      ))}
+                    </select>
+                    {githubUsername.trim() &&
+                      profile?.synced_github_links?.some(
+                        (l) => l.value.toLowerCase() === githubUsername.trim().toLowerCase()
+                      ) && (
+                        <button
+                          type="button"
+                          onClick={() => handleClearSync("github", githubUsername.trim())}
+                          className="shrink-0 text-[11px] font-bold text-rose-600 dark:text-rose-300 hover:underline cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                  </div>
+                )}
               </div>
 
               <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-bold text-slate-900 dark:text-white">Portfolio Website URL</label>
+                  <label className="text-xs font-bold text-slate-900 dark:text-white">Portfolio / Website URLs</label>
                   {profile?.portfolio_synced_context && (
                     <div className="flex items-center gap-2">
                       <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
@@ -607,7 +657,7 @@ export default function ProfileVaultTab({
                       <button
                         type="button"
                         onClick={() => handleClearSync("portfolio")}
-                        title="Clear synced portfolio data"
+                        title="Clear all synced portfolio links"
                         className="text-[10px] font-bold text-rose-600 dark:text-rose-300 hover:underline cursor-pointer"
                       >
                         Clear
@@ -631,6 +681,52 @@ export default function ProfileVaultTab({
                     {syncingPortfolio ? "Syncing..." : profile?.portfolio_synced_context ? "Re-Sync" : "Sync"}
                   </button>
                 </div>
+                {(profile?.synced_portfolio_links?.length ?? 0) > 0 && (
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <select
+                      value={
+                        profile?.synced_portfolio_links?.some(
+                          (l) =>
+                            l.value.replace(/\/+$/, "").toLowerCase() ===
+                            portfolioUrl.trim().replace(/\/+$/, "").toLowerCase()
+                        )
+                          ? profile.synced_portfolio_links.find(
+                              (l) =>
+                                l.value.replace(/\/+$/, "").toLowerCase() ===
+                                portfolioUrl.trim().replace(/\/+$/, "").toLowerCase()
+                            )?.value
+                          : ""
+                      }
+                      onChange={(e) => {
+                        if (e.target.value) setPortfolioUrl(e.target.value);
+                      }}
+                      className="flex-1 min-w-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-white rounded-lg px-2.5 py-1.5 text-[11px] font-medium"
+                    >
+                      <option value="">
+                        Synced websites ({profile?.synced_portfolio_links?.length})
+                      </option>
+                      {profile?.synced_portfolio_links?.map((item) => (
+                        <option key={item.value} value={item.value}>
+                          {item.value} ({item.chars.toLocaleString()} chars)
+                        </option>
+                      ))}
+                    </select>
+                    {portfolioUrl.trim() &&
+                      profile?.synced_portfolio_links?.some(
+                        (l) =>
+                          l.value.replace(/\/+$/, "").toLowerCase() ===
+                          portfolioUrl.trim().replace(/\/+$/, "").toLowerCase()
+                      ) && (
+                        <button
+                          type="button"
+                          onClick={() => handleClearSync("portfolio", portfolioUrl.trim())}
+                          className="shrink-0 text-[11px] font-bold text-rose-600 dark:text-rose-300 hover:underline cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                  </div>
+                )}
               </div>
             </div>
 

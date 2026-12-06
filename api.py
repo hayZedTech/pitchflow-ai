@@ -324,9 +324,9 @@ def sync_portfolio(payload: SyncPortfolioRequest):
 
 
 @app.delete("/api/v1/profile/sync/{source}", dependencies=[Depends(auth.require_owner)])
-def clear_profile_sync(source: Literal["github", "portfolio"]):
-    updated = db.clear_synced_context(source)
-    return {"cleared": source, "profile": updated}
+def clear_profile_sync(source: Literal["github", "portfolio"], value: Optional[str] = None):
+    updated = db.clear_synced_context(source, link_value=value)
+    return {"cleared": source, "value": value, "profile": updated}
 
 
 @app.post("/api/v1/profile/auto-fill", dependencies=[Depends(auth.require_owner)])
@@ -343,6 +343,9 @@ def auto_fill_profile(payload: ProfileAutoFillRequest):
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"AI profile extraction failed: {e}")
+
+    if extracted.get("standout_angles"):
+        db.save_standout_angles(extracted["standout_angles"])
     return extracted
 
 
