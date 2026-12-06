@@ -1,6 +1,8 @@
 import os
 import imaplib
 import smtplib
+import socket
+import ssl
 import time
 from abc import ABC, abstractmethod
 from email.message import EmailMessage
@@ -8,6 +10,40 @@ from email.utils import formataddr
 from dotenv import load_dotenv
 
 load_dotenv()
+
+
+def _connect_ipv4_socket(host: str, port: int, timeout: float | None = 20) -> socket.socket:
+    """Resolve IPv4 first so cloud containers without IPv6 routing (like Render) never hit Errno 101."""
+    infos = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+    last_err: Exception | None = None
+    for family, socktype, proto, _canon, sockaddr in infos:
+        sock = socket.socket(family, socktype, proto)
+        if timeout is not None:
+            sock.settimeout(timeout)
+        try:
+            sock.connect(sockaddr)
+            return sock
+        except OSError as exc:
+            sock.close()
+            last_err = exc
+    raise last_err or OSError(f"Could not connect to {host}:{port} over IPv4")
+
+
+class _IPv4SMTP_SSL(smtplib.SMTP_SSL):
+    def _get_socket(self, host, port, timeout):
+        raw = _connect_ipv4_socket(host, port, timeout)
+        return self.context.wrap_socket(raw, server_hostname=host)
+
+
+class _IPv4SMTP(smtplib.SMTP):
+    def _get_socket(self, host, port, timeout):
+        return _connect_ipv4_socket(host, port, timeout)
+
+
+class _IPv4IMAP4_SSL(imaplib.IMAP4_SSL):
+    def _create_socket(self, timeout):
+        raw = _connect_ipv4_socket(self.host, self.port, timeout)
+        return self.ssl_context.wrap_socket(raw, server_hostname=self.host)
 
 
 class EmailConfigError(RuntimeError):
@@ -137,34 +173,73 @@ class SmtpImapEmailProvider(BaseEmailProvider):
             "imap_port": self.imap_port,
         }
 
+    def _smtp_login_and_run(self, action_fn, timeout: int = 20) -> int:
+        """Connect to SMTP over IPv4 with automatic 465 -> 587 fallback."""
+        ports_to_try = [self.smtp_port]
+        if self.smtp_port == 465:
+            ports_to_try.append(587)
+        elif self.smtp_port == 587:
+            ports_to_try.append(465)
+
+        ctx = ssl.create_default_context()
+        last_err: Exception | None = None
+        for port in ports_to_try:
+            try:
+                if port == 465:
+                    with _IPv4SMTP_SSL(self.smtp_host, port, timeout=timeout, context=ctx) as server:
+                        server.login(self.email_address, self.app_password)
+                        action_fn(server)
+                else:
+                    with _IPv4SMTP(self.smtp_host, port, timeout=timeout) as server:
+                        server.ehlo()
+                        server.starttls(context=ctx)
+                        server.ehlo()
+                        server.login(self.email_address, self.app_password)
+                        action_fn(server)
+                return port
+            except (OSError, TimeoutError, smtplib.SMTPConnectError) as exc:
+                last_err = exc
+                continue
+
+        raise RuntimeError(
+            f"Outbound SMTP ports (465/587) are unreachable from this server ({last_err}). "
+            "Some free cloud hosts (including Render Free Tier) block outbound SMTP ports. "
+            "Use 'Save to Gmail Drafts' (IMAP 993) or run PitchFlow locally for direct SMTP sending."
+        ) from last_err
+
     def test_connection(self) -> dict:
         self._require_configured()
         smtp_ok = False
+        smtp_note = ""
         imap_ok = False
         drafts_folder = ""
 
-        if self.smtp_port == 465:
-            with smtplib.SMTP_SSL(self.smtp_host, self.smtp_port, timeout=15) as server:
-                server.login(self.email_address, self.app_password)
-                smtp_ok = True
-        else:
-            with smtplib.SMTP(self.smtp_host, self.smtp_port, timeout=15) as server:
-                server.starttls()
-                server.login(self.email_address, self.app_password)
-                smtp_ok = True
+        try:
+            used_port = self._smtp_login_and_run(lambda _srv: None, timeout=12)
+            smtp_ok = True
+            smtp_note = f"SMTP OK (port {used_port})"
+        except Exception as exc:
+            smtp_note = str(exc)
 
-        with imaplib.IMAP4_SSL(self.imap_host, self.imap_port, timeout=15) as imap:
+        ctx = ssl.create_default_context()
+        with _IPv4IMAP4_SSL(self.imap_host, self.imap_port, ssl_context=ctx, timeout=15) as imap:
             imap.login(self.email_address, self.app_password)
             drafts_folder = self._find_drafts_mailbox(imap)
             imap_ok = True
 
+        msg = (
+            f"Connected to SMTP and IMAP cleanly. Drafts folder detected: {drafts_folder}."
+            if smtp_ok
+            else f"IMAP Drafts connected ({drafts_folder}), but outbound SMTP is blocked by this cloud host. Use 'Save to Gmail Drafts' here."
+        )
         return {
-            "ok": smtp_ok and imap_ok,
+            "ok": smtp_ok or imap_ok,
             "smtp_ok": smtp_ok,
             "imap_ok": imap_ok,
             "drafts_folder": drafts_folder,
             "email_address": self.email_address,
-            "message": f"Connected to SMTP and IMAP cleanly. Drafts folder detected: {drafts_folder}.",
+            "smtp_note": smtp_note,
+            "message": msg,
         }
 
     def save_draft(
@@ -191,7 +266,8 @@ class SmtpImapEmailProvider(BaseEmailProvider):
             attachment_mime=attachment_mime,
         )
 
-        with imaplib.IMAP4_SSL(self.imap_host, self.imap_port, timeout=20) as imap:
+        ctx = ssl.create_default_context()
+        with _IPv4IMAP4_SSL(self.imap_host, self.imap_port, ssl_context=ctx, timeout=20) as imap:
             imap.login(self.email_address, self.app_password)
             drafts_folder = self._find_drafts_mailbox(imap)
             quoted_folder = f'"{drafts_folder}"' if " " in drafts_folder else drafts_folder
@@ -236,15 +312,7 @@ class SmtpImapEmailProvider(BaseEmailProvider):
             attachment_mime=attachment_mime,
         )
 
-        if self.smtp_port == 465:
-            with smtplib.SMTP_SSL(self.smtp_host, self.smtp_port, timeout=20) as server:
-                server.login(self.email_address, self.app_password)
-                server.send_message(msg)
-        else:
-            with smtplib.SMTP(self.smtp_host, self.smtp_port, timeout=20) as server:
-                server.starttls()
-                server.login(self.email_address, self.app_password)
-                server.send_message(msg)
+        self._smtp_login_and_run(lambda server: server.send_message(msg), timeout=20)
 
         return {
             "mode": "smtp_sent",
