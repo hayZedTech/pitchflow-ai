@@ -183,8 +183,18 @@ export default function PitchFlowDashboard() {
   // Initial loading state before auth check completes
   if (!authChecked) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-200 text-sm font-semibold">
-        Connecting to PitchFlow AI...
+      <div className="min-h-screen flex items-center justify-center p-4 bg-slate-50 dark:bg-slate-950">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-sm px-7 py-8 max-w-sm w-full text-center space-y-3">
+          <div className="w-11 h-11 mx-auto rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center shadow-md shadow-indigo-500/25">
+            <span className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+          </div>
+          <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+            Connecting to PitchFlow AI...
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-200 leading-relaxed">
+            First visit may take 20 to 40 seconds while the cloud server wakes up from sleep.
+          </p>
+        </div>
       </div>
     );
   }
