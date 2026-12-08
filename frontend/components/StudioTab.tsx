@@ -317,14 +317,14 @@ export default function StudioTab({
                 Paste Job, Client Brief, or URL
               </h2>
             </div>
-            {(briefText || sourceUrl || customInstructions) && (
+            {(briefText || sourceUrl || customInstructions || activePitch) && (
               <button
                 type="button"
                 onClick={() =>
                   confirmAction({
-                    title: "Clear Opportunity Input?",
+                    title: "Clear Workspace?",
                     message:
-                      "Are you sure you want to clear the pasted URL, opportunity brief, and custom instructions?",
+                      "Are you sure you want to clear the pasted URL, opportunity brief, custom instructions, and current draft preview?",
                     confirmLabel: "Yes, Clear",
                     cancelLabel: "Keep Editing",
                     variant: "warning",
@@ -332,6 +332,13 @@ export default function StudioTab({
                       setBriefText("");
                       setSourceUrl("");
                       setCustomInstructions("");
+                      setActivePitch(null);
+                      setEditCompany("");
+                      setEditTitle("");
+                      setEditRecipient("");
+                      setEditSubject("");
+                      setEditBody("");
+                      setDuplicates([]);
                     },
                   })
                 }
@@ -727,6 +734,7 @@ export default function StudioTab({
                     </label>
                     <input
                       type="email"
+                      autoComplete="off"
                       value={editRecipient}
                       onChange={(e) => setEditRecipient(e.target.value)}
                       placeholder="hr@company.com (blank if web portal)"

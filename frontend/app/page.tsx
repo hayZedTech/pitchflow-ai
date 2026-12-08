@@ -154,6 +154,26 @@ export default function PitchFlowDashboard() {
     refreshAll();
   }, [refreshAll]);
 
+  useEffect(() => {
+    function handleSessionExpired() {
+      clearOwnerToken();
+      setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
+      setProfile(null);
+      setDocuments([]);
+      setPitches([]);
+      setAnalytics(null);
+      setEmailStatus(null);
+      setShowUnlockModal(true);
+      pushToast(
+        "warning",
+        "Session Expired",
+        "Your Owner Mode session expired. Please enter your passcode to unlock again."
+      );
+    }
+    window.addEventListener("pitchflow:session-expired", handleSessionExpired);
+    return () => window.removeEventListener("pitchflow:session-expired", handleSessionExpired);
+  }, [pushToast]);
+
   function toggleTheme() {
     setDarkMode((prev) => {
       const next = !prev;

@@ -7,7 +7,8 @@ import time
 from collections import defaultdict
 from fastapi import Header, HTTPException, Request
 
-TOKEN_TTL_SECONDS = 12 * 3600  # 12 hours
+TOKEN_TTL_DAYS = max(1, int(os.getenv("AUTH_TOKEN_TTL_DAYS", "30")))
+TOKEN_TTL_SECONDS = TOKEN_TTL_DAYS * 24 * 3600  # 30 days default
 
 # Simple in-memory per-IP rate limit buckets
 _login_attempts: dict[str, list[float]] = defaultdict(list)

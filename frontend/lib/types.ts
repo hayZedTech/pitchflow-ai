@@ -4,27 +4,36 @@ const OWNER_TOKEN_KEY = "pitchflow_owner_token";
 
 export function getOwnerToken(): string | null {
   if (typeof window === "undefined") return null;
-  return window.sessionStorage.getItem(OWNER_TOKEN_KEY);
+  return window.localStorage.getItem(OWNER_TOKEN_KEY) || window.sessionStorage.getItem(OWNER_TOKEN_KEY);
 }
 
 export function setOwnerToken(token: string): void {
   if (typeof window === "undefined") return;
-  window.sessionStorage.setItem(OWNER_TOKEN_KEY, token);
+  window.localStorage.setItem(OWNER_TOKEN_KEY, token);
+  window.sessionStorage.removeItem(OWNER_TOKEN_KEY);
 }
 
 export function clearOwnerToken(): void {
   if (typeof window === "undefined") return;
+  window.localStorage.removeItem(OWNER_TOKEN_KEY);
   window.sessionStorage.removeItem(OWNER_TOKEN_KEY);
 }
 
-export function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const token = getOwnerToken();
   const headers = new Headers(init.headers || {});
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
   }
   const url = path.startsWith("http") ? path : `${API_BASE}${path}`;
-  return fetch(url, { ...init, headers });
+  const res = await fetch(url, { ...init, headers });
+  if (res.status === 401 && token && !path.includes("/api/v1/auth/login")) {
+    clearOwnerToken();
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("pitchflow:session-expired"));
+    }
+  }
+  return res;
 }
 
 export async function openAuthenticatedDocument(docId: number): Promise<void> {
